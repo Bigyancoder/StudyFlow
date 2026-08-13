@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="amoled">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#0b0f19" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="StudyFlow">
+    <title>StudyFlow Reader | Premium Reading Studio</title>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
+    <link rel="preload" href="css/themes.css" as="style">
+    <link rel="preload" href="css/styles.css" as="style">
+    <link rel="stylesheet" href="css/themes.css">
+    <link rel="stylesheet" href="css/styles.css">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="assets/icons/studyflow-icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+</head>
+<body>
+    <!-- Setup / Input Screen (Library / Homepage) -->
+    <div id="setup-screen" class="screen active" role="main">
+        <div class="library-container glass-panel">
+            <header class="library-header">
+                <h1>StudyFlow <span>Reader</span></h1>
+                <div class="search-wrapper" style="flex: 1; max-width: 300px; position: relative; margin: 0 20px;">
+                    <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); opacity: 0.5;"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                    <input type="search" id="library-search" placeholder="Search library..." autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Search library" style="width: 100%; padding: 10px 10px 10px 38px; border-radius: 20px; border: 1px solid var(--glass-border); background: var(--input-bg); color: var(--text-color); outline: none;">
+                </div>
+                <div class="header-actions">
+                    <button id="connect-fs-btn" class="btn secondary-btn" title="Sync with Local PC Folder" aria-label="Sync PC Folder">
+                        <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                        Sync PC
+                    </button>
+                    <button id="backup-library-btn" class="btn secondary-btn" title="Download a complete local backup">Backup</button>
+                    <input type="file" id="restore-library-input" accept="application/json,.json" style="display:none;">
+                    <label for="restore-library-input" class="btn secondary-btn" title="Restore a StudyFlow backup" role="button" tabindex="0">Restore</label>
+                    <div class="bg-upload-wrapper">
+                        <input type="file" id="home-bg-upload" accept="image/*" style="display:none" aria-hidden="true" tabindex="-1">
+                        <label for="home-bg-upload" class="btn secondary-btn" title="Set Library Background" role="button" tabindex="0">
+                            <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                            Set BG
+                        </label>
+                    </div>
+                    <button id="new-doc-btn" class="btn primary-btn" aria-label="Create New Document">
+                        <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+                        New Doc
+                    </button>
+                    <button id="new-folder-btn" class="btn secondary-btn" aria-label="Create New Folder">
+                        <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+                        Folder
+                    </button>
+                </div>
+            </header>
+            <div class="library-browser">
+                <nav class="breadcrumb" aria-label="Breadcrumb">
+                    <button id="lib-back-btn" class="btn icon-btn" title="Go Back"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg></button>
+                    <button id="lib-home-btn" class="btn icon-btn" title="Go Home"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></button>
+                    <div id="library-breadcrumb" class="breadcrumb-path"><span>Home</span></div>
+                </nav>
+                <div id="library-list" class="library-list" role="list"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Document Editor Screen -->
+    <div id="editor-screen" class="screen" role="region" aria-label="Document Editor">
+        <div class="setup-container glass-panel">
+            <div class="editor-header" style="display: flex; gap: 15px; align-items: center; margin-bottom: 20px;">
+                <button id="back-to-library" class="btn icon-btn" title="Back to Library"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg></button>
+                <input type="text" id="doc-title" placeholder="Document Title..." class="title-input" autocomplete="off" enterkeyhint="next" style="margin-bottom: 0;">
+            </div>
+            <div class="input-area" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+                <div class="editor-format-bar" aria-label="Formatting tools">
+                    <button type="button" data-editor-wrap="**" title="Bold"><b>B</b></button>
+                    <button type="button" data-editor-wrap="*" title="Italic"><i>I</i></button>
+                    <button type="button" data-editor-prefix="[H] " title="Heading">Heading</button>
+                    <button type="button" data-editor-prefix="- " title="Bullet list">List</button>
+                    <button type="button" id="insert-table-btn" title="Insert an editable table">Table</button>
+                    <button type="button" id="insert-image-url-editor-btn" title="Add an image URL">Image URL</button>
+                    <button type="button" id="insert-quiz-btn" title="Insert an offline quiz question">Quiz</button>
+                </div>
+                <textarea id="text-input" placeholder="Paste your text, notes, or AI responses here..."></textarea>
+                <div class="file-upload-wrapper" style="margin-top: 15px;">
+                    <input type="file" id="file-input" accept=".txt,.md,.markdown,text/plain,text/markdown" style="display:none;">
+                    <input type="file" id="editor-image-input" accept="image/*" style="display:none;">
+                    <label for="file-input" class="btn secondary-btn" role="button" tabindex="0">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+                        Import text / Markdown
+                    </label>
+                    <label for="editor-image-input" class="btn secondary-btn" role="button" tabindex="0" style="margin-left:10px;">Add image from device</label>
+                </div>
+            </div>
+            <div class="editor-footer">
+                <button id="download-doc-btn" class="btn secondary-btn"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Download</button>
+                <button id="save-doc-btn" class="btn secondary-btn"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Save</button>
+                <button id="start-reading-btn" class="btn primary-btn">Start Reading <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Reading Screen -->
+    <div id="reading-screen" class="screen" role="region" aria-label="Reading Interface">
+        
+        <!-- NEW STEP 6: Dedicated Top Navigation Bar -->
+        <nav class="reader-nav glass-panel">
+            <div class="nav-group">
+                <button class="btn secondary-btn" id="read-back-editor-btn" title="Back to Editor">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+                    Editor
+                </button>
+            </div>
+            <div class="nav-group center">
+                <span class="brand" id="reader-doc-title">StudyFlow</span>
+            </div>
+            <div class="nav-group right">
+                <button class="btn primary-btn" id="classroom-mode-btn" title="Classroom Mode (P)">Present</button>
+                <button class="icon-btn" id="read-save-btn" title="Save & Sync"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg></button>
+                <button class="icon-btn" id="read-download-btn" title="Download"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
+                <button class="icon-btn" id="fullscreen-btn" title="Fullscreen (F)"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
+                <button class="btn secondary-btn" id="read-go-library-btn" title="Exit to Library">
+                    ⌂ Library
+                </button>
+            </div>
+        </nav>
+
+        <!-- Floating Tools Panel (Cleaned up) -->
+        <aside id="toolbar" class="toolbar glass-panel" aria-label="Reading Tools">
+            <div class="toolbar-actions" style="display: flex; gap: 10px; margin-bottom: 20px;">
+                <button class="btn secondary-btn" id="inline-edit-btn" style="flex: 1;">✏️ Edit Inline</button>
+                <button class="btn secondary-btn" id="toggle-focus-btn" style="flex: 1;">🎯 Focus</button>
+                <button class="btn secondary-btn" id="whiteboard-toggle-btn" style="flex: 1;">🖊️ Board</button>
+            </div>
+
+            <div class="reading-stats">
+                <div class="stat"><span id="word-count">0</span> words</div>
+                <div class="stat"><span id="reading-time">0</span> min</div>
+                <div class="stat"><span id="current-time">00:00</span></div>
+            </div>
+
+            <div class="control-group scroll-controls">
+                <label>Auto-Scroll <span class="shortcut-hint" style="font-weight:normal; opacity:0.6;">(Space)</span></label>
+                <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                    <button id="scroll-play-btn" class="btn primary-btn" style="flex: 2;"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="play-icon"><polygon points="5 3 19 12 5 21 5 3"/></svg><span class="btn-text">Play</span></button>
+                </div>
+                <div class="slider-container">
+                    <label for="scroll-speed">Speed: <span id="speed-val">50</span></label>
+                    <input type="range" id="scroll-speed" min="1" max="100" value="50">
+                </div>
+            </div>
+
+            <div class="tabs" role="tablist" style="flex-wrap: wrap;">
+                <button class="tab-btn active" data-tab="appearance" role="tab">Look</button>
+                <button class="tab-btn" data-tab="outline" role="tab">Outline</button>
+                <button class="tab-btn" data-tab="highlights" role="tab">Quotes</button>
+                <button class="tab-btn" data-tab="tools" role="tab">Tools</button>
+                <button class="tab-btn" data-tab="ai" role="tab" style="color: #a855f7; font-weight: 800;">✨ AI</button>
+            </div>
+
+            <div class="tab-content">
+                <div class="tab-pane active" id="tab-appearance" role="tabpanel">
+                    <div class="control-group">
+                        <label for="theme-select">Theme</label>
+                        <select id="theme-select">
+                            <optgroup label="Modern"><option value="amoled">AMOLED Black</option><option value="oled">True Black (OLED)</option><option value="minimal">Minimal White</option><option value="glass">Glassmorphism</option></optgroup>
+                            <optgroup label="Reading"><option value="paper">Warm Paper</option><option value="night">Night Blue</option><option value="forest">Eye Comfort Green</option><option value="sepia">Sepia Reading</option></optgroup>
+                            <optgroup label="Developer"><option value="dracula">Dracula</option><option value="nord">Nord Arctic</option><option value="cyberpunk">Cyberpunk</option></optgroup>
+                        </select>
+                    </div>
+                    <div class="slider-container"><label>Page Width: <span id="width-val">800px</span></label><input type="range" id="text-width" min="400" max="1600" value="800" step="50"></div>
+                    <div class="slider-container"><label>Brightness</label><input type="range" id="brightness" min="20" max="100" value="100"></div>
+                    <div class="slider-container"><label>Background Blur: <span id="blur-val">0px</span></label><input type="range" id="bg-blur" min="0" max="50" value="0"></div>
+                    <div class="control-group">
+                        <label>Custom Colors</label>
+                        <div class="flex-row" style="gap: 10px; margin-top: 5px; display: flex;">
+                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Headings</label><input type="color" id="heading-color-picker" value="#3b82f6" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
+                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Paragraphs</label><input type="color" id="para-color-picker" value="#e0e0e0" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="tab-pane" id="tab-outline" role="tabpanel"><div id="outline-list" class="outline-list"></div></div>
+                <div class="tab-pane" id="tab-highlights" role="tabpanel"><div id="highlights-list" class="highlights-list"></div></div>
+                <div class="tab-pane" id="tab-tools" role="tabpanel">
+                    <div class="control-group">
+                        <label>Smart Detection</label>
+                        <div class="toggle-container"><label class="toggle-switch"><input type="checkbox" id="auto-heading-toggle" checked><span class="toggle-slider"></span></label><span>Auto-Headings</span></div>
+                        <div class="toggle-container"><label class="toggle-switch"><input type="checkbox" id="auto-question-toggle" checked><span class="toggle-slider"></span></label><span>Auto-Questions</span></div>
+                    </div>
+                    <hr style="opacity: 0.1; margin: 20px 0; border: none; border-top: 1px solid var(--text-color);">
+                    <div class="control-group image-tools">
+                        <label>Images in notes</label>
+                        <button id="add-image-url-btn" class="btn secondary-btn" style="width:100%; margin-bottom:10px;">Add image from URL</button>
+                        <p class="image-help">Drag an image or image link from a website into the reading page. Click an inserted image, then use these controls.</p>
+                        <div class="slider-container"><label>Image width: <span id="image-width-val">420px</span></label><input type="range" id="image-width" min="120" max="1000" value="420" step="10"></div>
+                        <label for="image-shape">Image shape</label>
+                        <select id="image-shape"><option value="rounded">Rounded</option><option value="square">Square / Rectangle</option><option value="circle">Circle</option><option value="hexagon">Hexagon</option><option value="star">Star</option><option value="transparent">Transparent</option><option value="emoji">Emoji / Sticker</option></select>
+                    </div>
+                    <hr style="opacity: 0.1; margin: 20px 0; border: none; border-top: 1px solid var(--text-color);">
+                    <div class="control-group">
+                        <label>Typography</label>
+                        <select id="font-family" style="margin-bottom: 15px;"><option value="system-ui, -apple-system, sans-serif">Modern System (Sans)</option><option value="Georgia, 'Times New Roman', serif">Classic Academic (Serif)</option><option value="'Courier New', Courier, monospace">Typewriter (Mono)</option><option value="'Comic Sans MS', 'Chalkboard SE', cursive, sans-serif">Dyslexia Friendly</option></select>
+                        <div class="slider-container"><label>Font Size: <span id="font-size-val">24px</span></label><input type="range" id="font-size" min="12" max="200" value="24"></div>
+                        <div class="slider-container"><label>Line Spacing: <span id="line-height-val">1.6</span></label><input type="range" id="line-height" min="10" max="40" value="16"></div>
+                        <div class="slider-container"><label>Paragraph Gap: <span id="para-space-val">20px</span></label><input type="range" id="para-space" min="0" max="100" value="20"></div>
+                    </div>
+                    <hr style="opacity: 0.1; margin: 20px 0; border: none; border-top: 1px solid var(--text-color);">
+                    <div class="toggle-container"><label class="toggle-switch"><input type="checkbox" id="ruler-toggle"><span class="toggle-slider"></span></label><span>Reading Ruler</span></div>
+                    <div class="toggle-container"><label class="toggle-switch"><input type="checkbox" id="classroom-clock-toggle" checked><span class="toggle-slider"></span></label><span>Show classroom clock</span></div>
+                    <div class="toggle-container"><label class="toggle-switch"><input type="checkbox" id="clock-24h-toggle" checked><span class="toggle-slider"></span></label><span>24-hour clock</span></div>
+                </div>
+
+                <div class="tab-pane" id="tab-ai" role="tabpanel">
+                    <div class="control-group">
+                        <label style="color: #a855f7; font-size: 1.1rem;">🤖 Gemini AI Assistant</label>
+                        <p style="font-size: 0.85rem; opacity: 0.8; margin-bottom: 15px; line-height: 1.4;">Highlight any text in the reader to edit it with AI, or use the document-wide tools below.</p>
+                        
+                        <button id="ai-summarize-doc" class="btn secondary-btn" style="width: 100%; margin-bottom: 10px; border-color: #a855f7; color: #a855f7;">Summarize Document</button>
+                        <button id="ai-fix-doc" class="btn secondary-btn" style="width: 100%; margin-bottom: 10px;">Fix Formatting & Grammar</button>
+                        <button id="ai-generate-q" class="btn secondary-btn" style="width: 100%; margin-bottom: 15px;">Generate Practice Questions</button>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <div id="reading-ruler" class="reading-ruler hidden" aria-hidden="true"></div>
+        <section id="whiteboard-panel" class="whiteboard-panel" aria-label="Lesson whiteboard">
+            <div class="whiteboard-toolbar">
+                <strong>Whiteboard</strong>
+                <input type="color" id="whiteboard-color" value="#ef4444" aria-label="Pen color">
+                <input type="range" id="whiteboard-size" min="2" max="24" value="5" aria-label="Pen size">
+                <button id="whiteboard-eraser-btn" class="btn secondary-btn">Eraser</button>
+                <button id="whiteboard-clear-btn" class="btn secondary-btn">Clear</button>
+                <button id="whiteboard-close-btn" class="btn primary-btn">Done</button>
+            </div>
+            <canvas id="whiteboard-canvas" aria-label="Draw here with mouse, touch, or stylus"></canvas>
+        </section>
+        <div id="classroom-clock" class="classroom-clock" aria-live="polite">00:00</div>
+        <div id="classroom-pointer" class="classroom-pointer" aria-hidden="true"></div>
+        <nav id="classroom-controls" class="classroom-controls" aria-label="Classroom presentation controls">
+            <button id="classroom-prev-btn" class="btn secondary-btn" title="Previous section (Left Arrow)">‹ Previous</button>
+            <span id="classroom-section-label">Lesson</span>
+            <button id="classroom-next-btn" class="btn secondary-btn" title="Next section (Right Arrow)">Next ›</button>
+            <button id="classroom-pointer-btn" class="btn secondary-btn" title="Toggle laser pointer (L)">Pointer</button>
+            <button id="classroom-exit-btn" class="btn primary-btn" title="Exit Classroom Mode (Escape)">Exit</button>
+        </nav>
+        <main class="reader-scroll-container" id="reader-scroll-container" tabindex="-1">
+            <article id="reader-content" class="reader-content" aria-label="Document Content"></article>
+            <textarea id="inline-editor" style="display: none; width: 100%; max-width: var(--text-width); margin: 0 auto; min-height: 60vh; background: var(--input-bg); color: var(--text-color); border: 2px dashed var(--accent-color); border-radius: 12px; padding: 25px; font-size: 1.1rem; line-height: 1.6; resize: vertical; outline: none;"></textarea>
+            <div class="end-spacer" style="height: 60vh;" aria-hidden="true"></div>
+        </main>
+        <div id="toast" class="toast hidden" role="alert" aria-live="assertive">Message</div>
+    </div>
+
+    <script defer src="js/utils.js"></script>
+    <script defer src="js/storage.js"></script>
+    <script defer src="js/sync.js"></script>
+    <script defer src="js/parser.js"></script>
+    <script defer src="js/scroll.js"></script>
+    <script defer src="js/tools.js"></script>
+    <script defer src="js/zoom.js"></script>
+    <script defer src="js/search.js"></script>
+    <script defer src="js/ui.js"></script>
+    <script defer src="js/main.js"></script>
+</body>
+</html>

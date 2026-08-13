@@ -1,0 +1,29 @@
+/* --- Core & Themes --- */
+:root {
+    --transition-speed: 0.3s;
+    --border-radius: 12px;
+    --toolbar-width: 320px;
+    --text-width: 800px;
+    --font-size: 24px;
+    --line-height: 1.6;
+    --para-space: 20px;
+    --text-align: left;
+    --bg-blur: 0px;
+    --heading-color: #3b82f6;
+    --para-color: #e0e0e0;
+
+    /* Default Dark Theme */
+    --bg-color: #000000;
+    --text-color: #e0e0e0;
+    --accent-color: #3b82f6;
+    --glass-bg: rgba(20, 20, 20, 0.75);
+    --glass-border: rgba(255, 255, 255, 0.1);
+    --input-bg: rgba(255, 255, 255, 0.05);
+}
+
+[data-theme="minimal"] { --bg-color: #ffffff; --text-color: #1a1a1a; --accent-color: #000; --glass-bg: rgba(255, 255, 255, 0.9); --glass-border: rgba(0,0,0,0.1); --input-bg: #f0f0f0; }
+[data-theme="paper"] { --bg-color: #f4ecd8; --text-color: #433422; --accent-color: #8b5a2b; --glass-bg: rgba(244, 236, 216, 0.85); --glass-border: rgba(139, 90, 43, 0.2); --input-bg: #eaddc5; }
+[data-theme="night"] { --bg-color: #0a192f; --text-color: #ccd6f6; --accent-color: #64ffda; --glass-bg: rgba(10, 25, 47, 0.8); --glass-border: rgba(100, 255, 218, 0.1); --input-bg: rgba(255,255,255,0.05); }
+[data-theme="forest"] { --bg-color: #1e2a22; --text-color: #c5d9c9; --accent-color: #4ade80; --glass-bg: rgba(30, 42, 34, 0.8); --glass-border: rgba(74, 222, 128, 0.15); --input-bg: rgba(255,255,255,0.05); }
+[data-theme="sepia"] { --bg-color: #433422; --text-color: #f5deb3; --accent-color: #ffdead; --glass-bg: rgba(67, 52, 34, 0.85); --glass-border: rgba(245, 222, 179, 0.2); --input-bg: rgba(0,0,0,0.2); }
+[data-theme="glass"] { --bg-color: #120b2e; --text-color: #fff; --accent-color: #ff79c6; --glass-bg: rgba(255,255,255,0.1); --glass-border: rgba(255,255,255,0.2); --input-bg: rgba(255,255,255,0.1); }

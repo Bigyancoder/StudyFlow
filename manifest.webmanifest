@@ -1,0 +1,10 @@
+{
+  "name": "StudyFlow Reader",
+  "short_name": "StudyFlow",
+  "description": "Offline-first classroom reading and lesson workspace.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b0f19",
+  "theme_color": "#0b0f19",
+  "icons": [{ "src": "assets/icons/studyflow-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
