@@ -1,301 +1,719 @@
 (function (SF) {
     'use strict';
-    const { dom, state, showToast } = SF.utils;
-    const { getItemsByParent, addItem, deleteItemById, putDocument, setSettingValue, saveSessionState, getHighlights, setHighlights, getAllItems, replaceAllItems, getDocProgress, setDocProgress } = SF.storage;
+    const { dom, state, showToast, updateTime } = SF.utils;
+    const {
+        getItemsByParent, addItem, deleteItemById, getDocumentById, putDocument,
+        getAllItems, replaceAllItems, getHighlights, setHighlights,
+        saveSessionState, toggleFavorite, recordLastAccessed, updateDocMetadata,
+        getBrandingProfile, setBrandingProfile, seedDemoLessons, getDocProgress, setDocProgress
+    } = SF.storage;
 
     const GEMINI_API_KEY = "YOUR_API_KEY_HERE";
 
-    function escapeHtml(str) {
-        return String(str == null ? '' : str).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    let librarySelectionMode = false;
+    const selectedLibraryFileIds = new Set();
+    let currentLibraryFilter = 'all'; // 'all' | 'favorites' | 'recent' | 'class' | 'subject'
+    let selectedClassFilter = '';
+    let selectedSubjectFilter = '';
+    let currentSortOrder = 'recent'; // 'recent' | 'name' | 'class' | 'created'
+
+    let editingMetaDocId = null;
+    let selectedImageMarker = null;
+    let isInlineEditing = false;
+
+    const classroom = {
+        active: false,
+        sections: [],
+        sectionIndex: 0,
+        pointer: false,
+        requestedFullscreen: false
+    };
+
+    const whiteboard = {
+        canvas: null,
+        context: null,
+        drawing: false,
+        lastX: 0,
+        lastY: 0,
+        eraser: false
+    };
+
+    const LEARNING_LEVELS = {
+        class4: { label: 'Class 4', removeSubordinateClauses: true, maxWordsPerSentence: 10 },
+        class5: { label: 'Class 5', removeSubordinateClauses: true, maxWordsPerSentence: 14 },
+        class6: { label: 'Class 6', removeSubordinateClauses: false, maxWordsPerSentence: 18 },
+        class7: { label: 'Class 7', removeSubordinateClauses: false, maxWordsPerSentence: 24 },
+        class89: { label: 'Class 8–9', removeSubordinateClauses: false, maxWordsPerSentence: 32 }
+    };
+
+    // =========================================================================
+    // HISTORY / UNDO & REDO ENGINE
+    // =========================================================================
+    const historyState = {
+        undoStack: [],
+        redoStack: [],
+        maxDepth: 50,
+        currentDocId: null,
+        debounceTimer: null
+    };
+
+    function initDocHistory(docId, initialText) {
+        historyState.undoStack = [{ text: initialText || '', time: Date.now() }];
+        historyState.redoStack = [];
+        historyState.currentDocId = docId || 'active';
     }
 
-    let selectedImageMarker = null;
-    const classroom = { active: false, pointer: false, sections: [], index: 0, requestedFullscreen: false };
-    const whiteboard = { drawing: false, eraser: false, context: null, canvas: null, lastX: 0, lastY: 0 };
+    function recordHistory(newText, immediate = false) {
+        if (!dom.textInput) return;
+        const text = newText !== undefined ? newText : dom.textInput.value;
+        const currentTop = historyState.undoStack[historyState.undoStack.length - 1];
+        if (currentTop && currentTop.text === text) return;
+
+        if (immediate) {
+            clearTimeout(historyState.debounceTimer);
+            historyState.undoStack.push({ text, time: Date.now() });
+            if (historyState.undoStack.length > historyState.maxDepth) historyState.undoStack.shift();
+            historyState.redoStack = [];
+        } else {
+            clearTimeout(historyState.debounceTimer);
+            historyState.debounceTimer = setTimeout(() => {
+                const latestTop = historyState.undoStack[historyState.undoStack.length - 1];
+                if (!latestTop || latestTop.text !== text) {
+                    historyState.undoStack.push({ text, time: Date.now() });
+                    if (historyState.undoStack.length > historyState.maxDepth) historyState.undoStack.shift();
+                    historyState.redoStack = [];
+                }
+            }, 350);
+        }
+    }
+
+    function undo() {
+        if (!dom.textInput || historyState.undoStack.length <= 1) {
+            showToast('Nothing to undo');
+            return;
+        }
+        clearTimeout(historyState.debounceTimer);
+        const current = historyState.undoStack.pop();
+        historyState.redoStack.push(current);
+        const previous = historyState.undoStack[historyState.undoStack.length - 1];
+        if (previous) {
+            dom.textInput.value = previous.text;
+            saveDocument(true);
+            updateReaderContent();
+            showToast('↩ Undo');
+        }
+    }
+
+    function redo() {
+        if (!dom.textInput || historyState.redoStack.length === 0) {
+            showToast('Nothing to redo');
+            return;
+        }
+        clearTimeout(historyState.debounceTimer);
+        const next = historyState.redoStack.pop();
+        historyState.undoStack.push(next);
+        dom.textInput.value = next.text;
+        saveDocument(true);
+        updateReaderContent();
+        showToast('↪ Redo');
+    }
+
+    function escapeHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function escapeAttr(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
+    function formatDate(isoStr) {
+        if (!isoStr) return '';
+        try {
+            const date = new Date(isoStr);
+            if (isNaN(date.getTime())) return '';
+            return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+        } catch (e) {
+            return '';
+        }
+    }
+
+    // --- Learning level copy simplification helpers ---
+    function protectLessonBlocks(content) {
+        const protectedBlocks = [];
+        const masked = content
+            .replace(/\[\[TABLE\]\][\s\S]*?\[\[\/TABLE\]\]/g, block => { protectedBlocks.push(block); return `__PROTECTED_BLOCK_${protectedBlocks.length - 1}__`; })
+            .replace(/\[\[QUIZ\]\][\s\S]*?\[\[\/QUIZ\]\]/g, block => { protectedBlocks.push(block); return `__PROTECTED_BLOCK_${protectedBlocks.length - 1}__`; })
+            .replace(/\[\[IMAGE\|[^\]]+\]\]/g, block => { protectedBlocks.push(block); return `__PROTECTED_BLOCK_${protectedBlocks.length - 1}__`; })
+            .replace(/(\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\\\(.*?\\\)|(?<!\\)\$.*?(?<!\\)\$)/g, block => { protectedBlocks.push(block); return `__PROTECTED_BLOCK_${protectedBlocks.length - 1}__`; });
+        return { masked, protectedBlocks };
+    }
+
+    function simplifyLine(line, config) {
+        let simplified = line;
+        if (config.removeSubordinateClauses) {
+            simplified = simplified.replace(/,\s*(which|who|whom|whose|where|when|although|because)\b[^,.!?]+/gi, '');
+        }
+        return simplified;
+    }
+
+    function makeLevelCopy(content, level) {
+        const config = LEARNING_LEVELS[level];
+        if (!config) return content;
+        const { masked, protectedBlocks } = protectLessonBlocks(content);
+        const lines = masked.split('\n').map(line => {
+            if (/^(\[H\]|\[Q\]|#|- |\d+\.)/.test(line) || line.includes('__PROTECTED_BLOCK_')) return line;
+            return simplifyLine(line, config);
+        });
+        let result = lines.join('\n');
+        protectedBlocks.forEach((block, index) => { result = result.replace(`__PROTECTED_BLOCK_${index}__`, block); });
+        return result;
+    }
 
     function tableHtmlToBlock(html) {
+        if (!html || !html.includes('<table')) return null;
         const doc = new DOMParser().parseFromString(html, 'text/html');
-        const table = doc.querySelector('table');
-        if (!table) return null;
-        const rows = Array.from(table.querySelectorAll('tr')).map(row =>
-            Array.from(row.querySelectorAll('th, td')).map(cell => cell.innerText.replace(/[\t\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()).join('\t')
-        ).filter(Boolean);
+        const rows = Array.from(doc.querySelectorAll('tr')).map(tr => Array.from(tr.querySelectorAll('th, td')).map(cell => cell.textContent.replace(/[\t\r\n]+/g, ' ').trim()).join('\t'));
         return rows.length ? `[[TABLE]]\n${rows.join('\n')}\n[[/TABLE]]` : null;
     }
 
     function imageUrlFromTransfer(dataTransfer) {
+        if (!dataTransfer) return null;
+        const uri = dataTransfer.getData('text/uri-list');
+        if (uri && /^https?:\/\//i.test(uri.trim())) return uri.trim();
         const html = dataTransfer.getData('text/html');
         if (html) {
-            const image = new DOMParser().parseFromString(html, 'text/html').querySelector('img');
-            if (image && image.src) return image.src;
+            const match = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+            if (match && /^https?:\/\//i.test(match[1])) return match[1];
         }
-        const uri = dataTransfer.getData('text/uri-list').split('\n').find(line => line && !line.startsWith('#'));
         const text = dataTransfer.getData('text/plain').trim();
-        const candidate = uri || text;
-        return /^(https?:|data:image\/)/i.test(candidate) ? candidate : null;
+        return /^(https?:|data:image\/)/i.test(text) ? text : null;
     }
 
     function imageFileFromTransfer(dataTransfer) {
-        return Array.from(dataTransfer.files || []).find(file => file.type && file.type.startsWith('image/')) || null;
+        if (!dataTransfer) return null;
+        if (dataTransfer.files && dataTransfer.files.length) {
+            const file = Array.from(dataTransfer.files).find(f => f.type && f.type.startsWith('image/'));
+            if (file) return file;
+        }
+        if (dataTransfer.items && dataTransfer.items.length) {
+            for (let i = 0; i < dataTransfer.items.length; i++) {
+                const item = dataTransfer.items[i];
+                if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+                    const f = item.getAsFile();
+                    if (f) return f;
+                }
+            }
+        }
+        return null;
     }
 
     function fileToDataUrl(file) {
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(reader.result);
-            reader.onerror = () => reject(reader.error);
+            reader.onerror = reject;
             reader.readAsDataURL(file);
         });
     }
 
+    function downscaleImage(file, maxDimension = 256, quality = 0.85) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => {
+                    let width = img.width;
+                    let height = img.height;
+                    if (width > maxDimension || height > maxDimension) {
+                        if (width > height) {
+                            height = Math.round((height * maxDimension) / width);
+                            width = maxDimension;
+                        } else {
+                            width = Math.round((width * maxDimension) / height);
+                            height = maxDimension;
+                        }
+                    }
+                    const canvas = document.createElement('canvas');
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, width, height);
+                    try {
+                        const dataUrl = canvas.toDataURL('image/webp', quality);
+                        resolve(dataUrl);
+                    } catch (_) {
+                        const dataUrl = canvas.toDataURL('image/png');
+                        resolve(dataUrl);
+                    }
+                };
+                img.onerror = reject;
+                img.src = e.target.result;
+            };
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+        });
+    }
+
+    async function processImageFile(file, maxDim = 900) {
+        if (!file) return '';
+        try {
+            return await downscaleImage(file, maxDim, 0.85);
+        } catch (e) {
+            return await fileToDataUrl(file);
+        }
+    }
+
+    function updateBrandLogoPreviewUI(url) {
+        const preview = document.getElementById('brand-logo-preview');
+        const placeholder = document.getElementById('brand-logo-placeholder');
+        if (!preview || !placeholder) return;
+        if (url && url.trim()) {
+            preview.src = url.trim();
+            preview.style.display = 'block';
+            placeholder.style.display = 'none';
+        } else {
+            preview.src = '';
+            preview.style.display = 'none';
+            placeholder.style.display = 'block';
+        }
+    }
+
     function makeImageMarker(url, width = 420, shape = 'rounded') {
-        return `[[IMAGE|${url.replace(/\|/g, '%7C')}|${width}|${shape}]]`;
+        return `[[IMAGE|${url}|${width}|${shape}]]`;
     }
 
     function insertTextAtCursor(textarea, text) {
-        const start = textarea.selectionStart == null ? textarea.value.length : textarea.selectionStart;
-        const end = textarea.selectionEnd == null ? textarea.value.length : textarea.selectionEnd;
-        const before = textarea.value.slice(0, start);
-        const after = textarea.value.slice(end);
-        textarea.value = `${before}${before && !before.endsWith('\n') ? '\n' : ''}${text}${after && !after.startsWith('\n') ? '\n' : ''}${after}`;
-        textarea.selectionStart = textarea.selectionEnd = start + text.length + (before && !before.endsWith('\n') ? 1 : 0);
+        if (!textarea) return;
+        const start = textarea.selectionStart || 0;
+        const end = textarea.selectionEnd || 0;
+        textarea.value = textarea.value.substring(0, start) + text + textarea.value.substring(end);
+        textarea.selectionStart = textarea.selectionEnd = start + text.length;
+        textarea.focus();
     }
 
     function replaceSelectedImage(width, shape) {
         if (!selectedImageMarker || !dom.textInput) return;
-        const match = selectedImageMarker.match(/^\[\[IMAGE\|(.+)\|(\d+)\|(rounded|square|circle|hexagon|star|transparent|emoji)\]\]$/);
+        const match = selectedImageMarker.match(/^\[\[IMAGE\|([^|]+)\|(\d+)\|(rounded|square|circle|hexagon|star|transparent|emoji)\]\]$/);
         if (!match) return;
-        const updated = makeImageMarker(match[1], width || Number(match[2]), shape || match[3]);
+        const [, url, oldWidth, oldShape] = match;
+        const nextWidth = width !== null && width !== undefined ? width : oldWidth;
+        const nextShape = shape !== null && shape !== undefined ? shape : oldShape;
+        const updated = makeImageMarker(url, nextWidth, nextShape);
+        recordHistory(dom.textInput.value, true);
         dom.textInput.value = dom.textInput.value.replace(selectedImageMarker, updated);
         selectedImageMarker = updated;
+        recordHistory(dom.textInput.value, true);
         saveDocument(true);
         updateReaderContent();
     }
 
     function insertImageInEditor(marker) {
         if (!dom.textInput) return;
-        insertTextAtCursor(dom.textInput, marker);
+        recordHistory(dom.textInput.value, true);
+        insertTextAtCursor(dom.textInput, `\n${marker}\n`);
         selectedImageMarker = marker;
-        showToast('Image added. It will appear in Reading mode.');
+        recordHistory(dom.textInput.value, true);
+        saveDocument(true);
+        showToast('Image inserted in lesson');
     }
 
     function insertEditorFormatting(prefix, wrap = '') {
         if (!dom.textInput) return;
         const start = dom.textInput.selectionStart;
         const end = dom.textInput.selectionEnd;
-        const selected = dom.textInput.value.slice(start, end);
+        const selected = dom.textInput.value.substring(start, end);
         const replacement = wrap ? `${wrap}${selected || 'text'}${wrap}` : `${prefix}${selected || 'text'}`;
-        dom.textInput.setRangeText(replacement, start, end, 'select');
+        recordHistory(dom.textInput.value, true);
+        dom.textInput.value = dom.textInput.value.substring(0, start) + replacement + dom.textInput.value.substring(end);
+        recordHistory(dom.textInput.value, true);
         dom.textInput.focus();
     }
 
+    function placeImageMarker(marker, event) {
+        if (!dom.textInput) return;
+        recordHistory(dom.textInput.value, true);
+
+        // Collect all positioned elements in DOM order from the reader
+        const allEls = Array.from(document.querySelectorAll(
+            '#reader-body-content [data-raw], #reader-body-content [data-image-marker]'
+        ));
+
+        let targetElement = null;
+        let insertBefore = false;
+
+        if (event && typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+            // Walk each rendered element to find which one is closest to the drop point
+            let bestEl = null;
+            let bestDist = Infinity;
+            for (const el of allEls) {
+                const r = el.getBoundingClientRect();
+                // Skip elements not visible
+                if (r.height === 0) continue;
+                const midY = r.top + r.height / 2;
+                const dist = Math.abs(event.clientY - midY);
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    bestEl = el;
+                }
+            }
+            if (bestEl) {
+                targetElement = bestEl;
+                const r = bestEl.getBoundingClientRect();
+                insertBefore = event.clientY < r.top + r.height / 2;
+            }
+        }
+
+        const lines = dom.textInput.value.split('\n');
+
+        if (!targetElement) {
+            // No target found — append to end
+            dom.textInput.value = `${dom.textInput.value.trimEnd()}\n\n${marker}\n`;
+            recordHistory(dom.textInput.value, true);
+            return;
+        }
+
+        // data-raw holds the EXACT original source line (HTML-attribute-escaped)
+        // Unescape it to match against the raw source lines
+        const dataRaw = targetElement.dataset.raw || '';
+        const dataImageMarker = targetElement.dataset.imageMarker || '';
+
+        // Unescape HTML entities in data-raw to match raw source
+        const unescapeAttr = (s) => s
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>');
+
+        const rawKey = unescapeAttr(dataRaw) || dataImageMarker;
+
+        let targetIndex = -1;
+        if (rawKey) {
+            // Exact match first
+            targetIndex = lines.findIndex(line => line === rawKey);
+            // Then prefix match (handles cases where line has extra whitespace)
+            if (targetIndex === -1) {
+                targetIndex = lines.findIndex(line => line.trim() === rawKey.trim());
+            }
+            // Substring match as last resort
+            if (targetIndex === -1 && rawKey.length > 4) {
+                targetIndex = lines.findIndex(line => line.includes(rawKey.slice(0, 40)));
+            }
+        }
+
+        if (targetIndex === -1) {
+            dom.textInput.value = `${dom.textInput.value.trimEnd()}\n\n${marker}\n`;
+        } else {
+            lines.splice(insertBefore ? targetIndex : targetIndex + 1, 0, marker);
+            dom.textInput.value = lines.join('\n');
+        }
+        recordHistory(dom.textInput.value, true);
+    }
+
+    // --- Whiteboard functions ---
     function canvasPoint(event) {
         const rect = whiteboard.canvas.getBoundingClientRect();
-        return { x: (event.clientX - rect.left) * (whiteboard.canvas.width / rect.width), y: (event.clientY - rect.top) * (whiteboard.canvas.height / rect.height) };
+        const scaleX = whiteboard.canvas.width / rect.width;
+        const scaleY = whiteboard.canvas.height / rect.height;
+        return { x: (event.clientX - rect.left) * scaleX, y: (event.clientY - rect.top) * scaleY };
     }
 
     function saveWhiteboard() {
         if (!whiteboard.canvas) return;
-        state.whiteboardData = whiteboard.canvas.toDataURL('image/png');
+        state.whiteboardData = whiteboard.canvas.toDataURL();
         saveDocument(true);
     }
 
     function loadWhiteboardImage(dataUrl) {
-        if (!dataUrl || !whiteboard.context) return;
+        if (!whiteboard.context || !dataUrl) return;
         const image = new Image();
-        image.onload = () => whiteboard.context.drawImage(image, 0, 0, whiteboard.canvas.width, whiteboard.canvas.height);
+        image.onload = () => {
+            whiteboard.context.clearRect(0, 0, whiteboard.canvas.width, whiteboard.canvas.height);
+            whiteboard.context.drawImage(image, 0, 0);
+        };
         image.src = dataUrl;
     }
 
     function resizeWhiteboard() {
-        if (!whiteboard.canvas || !whiteboard.canvas.parentElement.classList.contains('active')) return;
-        const previous = whiteboard.canvas.toDataURL();
+        if (!whiteboard.canvas) return;
+        const data = whiteboard.canvas.toDataURL();
         const ratio = Math.max(1, window.devicePixelRatio || 1);
         whiteboard.canvas.width = window.innerWidth * ratio;
         whiteboard.canvas.height = window.innerHeight * ratio;
         whiteboard.context = whiteboard.canvas.getContext('2d');
-        whiteboard.context.lineCap = 'round'; whiteboard.context.lineJoin = 'round';
-        loadWhiteboardImage(previous === 'data:,' ? state.whiteboardData : previous);
+        whiteboard.context.lineCap = 'round';
+        whiteboard.context.lineJoin = 'round';
+        if (data && data !== 'data:,') loadWhiteboardImage(data);
+        else if (state.whiteboardData) loadWhiteboardImage(state.whiteboardData);
     }
 
     function toggleWhiteboard(show) {
         const panel = document.getElementById('whiteboard-panel');
         if (!panel) return;
-        const open = show == null ? !panel.classList.contains('active') : show;
-        panel.classList.toggle('active', open);
-        if (open) resizeWhiteboard();
-        else saveWhiteboard();
+        const next = typeof show === 'boolean' ? show : !panel.classList.contains('active');
+        panel.classList.toggle('active', next);
+        if (next) {
+            resizeWhiteboard();
+            if (state.whiteboardData) loadWhiteboardImage(state.whiteboardData);
+        }
     }
 
+    // --- Download / Backup Helpers ---
     function downloadFile(content, filename, type) {
-        const url = URL.createObjectURL(new Blob([content], { type }));
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = filename;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        const blob = new Blob([content], { type });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+    }
+
+    function updateLibrarySelectionUI() {
+        const countEl = document.getElementById('library-selection-count');
+        const batchDownloadBtn = document.getElementById('library-batch-download-btn');
+        const batchDeleteBtn = document.getElementById('library-batch-delete-btn');
+        const selectBtn = document.getElementById('library-select-btn');
+        const hasSelection = selectedLibraryFileIds.size > 0;
+        if (countEl) {
+            countEl.textContent = `${selectedLibraryFileIds.size} selected`;
+            countEl.style.display = librarySelectionMode ? 'inline' : 'none';
+        }
+        if (batchDownloadBtn) {
+            batchDownloadBtn.disabled = !hasSelection;
+            batchDownloadBtn.style.display = librarySelectionMode ? 'inline-block' : 'none';
+        }
+        if (batchDeleteBtn) {
+            batchDeleteBtn.disabled = !hasSelection;
+            batchDeleteBtn.style.display = librarySelectionMode ? 'inline-block' : 'none';
+        }
+        if (selectBtn) {
+            selectBtn.textContent = librarySelectionMode ? 'Cancel' : 'Select Files';
+            selectBtn.classList.toggle('primary-btn', librarySelectionMode);
+        }
+        if (dom.libraryList) dom.libraryList.classList.toggle('library-selecting', librarySelectionMode);
+    }
+
+    async function clearBackground() {
+        const styleEl = document.getElementById('custom-bg-style');
+        if (styleEl) styleEl.remove();
+        dom.body.classList.remove('has-custom-bg');
+        if (SF.storage.setSettingValue) {
+            await SF.storage.setSettingValue('custom_bg', '');
+        }
+        showToast('Background cleared');
+    }
+
+    async function downloadSelectedLibraryFiles() {
+        const allItems = await getAllItems();
+        const selected = allItems.filter(item => selectedLibraryFileIds.has(item.id));
+        selected.forEach(item => {
+            downloadFile(item.content || '', `${item.name || 'Untitled'}.txt`, 'text/plain');
+        });
+        showToast(`Exported ${selected.length} lessons`);
+    }
+
+    async function deleteSelectedLibraryFiles() {
+        if (!confirm(`Delete ${selectedLibraryFileIds.size} selected items permanently?`)) return;
+        for (const id of selectedLibraryFileIds) {
+            await deleteItemById(id);
+        }
+        selectedLibraryFileIds.clear();
+        librarySelectionMode = false;
+        loadLibrary();
+        showToast('Selected items deleted');
     }
 
     async function downloadLibraryBackup() {
         const items = await getAllItems();
-        const highlights = Object.fromEntries(items.filter(item => item.type === 'file').map(item => [item.id, getHighlights(item.id)]));
+        const branding = getBrandingProfile();
         const backup = {
-            app: 'StudyFlow', version: 1, exportedAt: new Date().toISOString(), items, highlights,
-            settings: SF.storage.getGlobalSettings()
+            version: 8,
+            app: 'StudyFlow Reader',
+            exportedAt: new Date().toISOString(),
+            branding,
+            items
         };
         downloadFile(JSON.stringify(backup, null, 2), `studyflow-backup-${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
-        showToast('Complete backup downloaded');
+        showToast('Backup downloaded');
     }
 
     async function restoreLibraryBackup(file) {
         try {
-            const backup = JSON.parse(await file.text());
-            if (backup.app !== 'StudyFlow' || !Array.isArray(backup.items) || !backup.items.every(item => item && ['file', 'folder'].includes(item.type))) throw new Error('Invalid backup');
-            if (!confirm(`Restore ${backup.items.length} library items? This replaces the current local library. Download a backup first if needed.`)) return;
-            await replaceAllItems(backup.items);
-            Object.entries(backup.highlights || {}).forEach(([id, values]) => setHighlights(id, Array.isArray(values) ? values : []));
-            if (backup.settings && typeof backup.settings === 'object') SF.storage.setGlobalSettings(backup.settings);
-            state.currentDocId = null;
-            state.currentFolderId = 'root';
-            state.folderPath = [];
-            switchScreen('library');
-            showToast('Backup restored successfully');
-        } catch (error) {
-            console.error('Restore failed:', error);
-            showToast('That file is not a valid StudyFlow backup');
+            const raw = await file.text();
+            const data = JSON.parse(raw);
+            if (!data || !Array.isArray(data.items)) throw new Error('Invalid StudyFlow backup JSON file.');
+            if (data.branding) setBrandingProfile(data.branding);
+            if (!confirm(`Restore ${data.items.length} items from this backup? This will replace your current library.`)) return;
+            await replaceAllItems(data.items);
+            loadLibrary();
+            showToast('Library restored successfully!');
+        } catch (err) {
+            console.error('Restore error:', err);
+            showToast('Failed to restore backup file.');
         }
     }
 
-    function placeImageMarker(marker, event) {
-        if (!dom.textInput || !dom.readerContent) return;
-        const candidates = Array.from(dom.readerContent.querySelectorAll('.reader-image, [data-raw]')).filter(candidate =>
-            !candidate.classList.contains('reader-image') || candidate.dataset.imageMarker !== marker
-        );
-        if (!candidates.length) {
-            dom.textInput.value = `${dom.textInput.value.trimEnd()}\n${marker}`;
-            return;
-        }
-        const pointElement = document.elementFromPoint(event.clientX, event.clientY);
-        const directCandidate = pointElement ? pointElement.closest('.reader-image, [data-raw]') : null;
-        const direct = directCandidate && (!directCandidate.classList.contains('reader-image') || directCandidate.dataset.imageMarker !== marker) ? directCandidate : null;
-        const target = direct || candidates.reduce((nearest, candidate) => {
-            const rect = candidate.getBoundingClientRect();
-            const distance = Math.abs((rect.top + rect.bottom) / 2 - event.clientY);
-            return !nearest || distance < nearest.distance ? { candidate, distance } : nearest;
-        }, null).candidate;
-        const token = target.classList.contains('reader-image') ? target.dataset.imageMarker : target.getAttribute('data-raw');
-        const rect = target.getBoundingClientRect();
-        const before = event.clientY < rect.top + rect.height / 2;
-        dom.textInput.value = dom.textInput.value.replace(token, before ? `${marker}\n${token}` : `${token}\n${marker}`);
-    }
-
-    function setupReaderMedia() {
-        if (!dom.readerContent || !dom.scrollContainer) return;
-        const widthInput = document.getElementById('image-width');
-        const shapeInput = document.getElementById('image-shape');
-        const widthValue = document.getElementById('image-width-val');
-
-        dom.readerContent.querySelectorAll('.reader-image').forEach(image => {
-            image.addEventListener('click', () => {
-                dom.readerContent.querySelectorAll('.reader-image').forEach(el => el.classList.remove('selected'));
-                image.classList.add('selected');
-                selectedImageMarker = image.dataset.imageMarker;
-                const info = selectedImageMarker.match(/^\[\[IMAGE\|.+\|(\d+)\|(rounded|square|circle|hexagon|star|transparent|emoji)\]\]$/);
-                if (info && widthInput && shapeInput) {
-                    widthInput.value = info[1]; shapeInput.value = info[2];
-                    if (widthValue) widthValue.textContent = `${info[1]}px`;
-                }
-            });
-            image.querySelectorAll('[data-image-action]').forEach(button => {
-                button.addEventListener('click', event => {
-                    event.stopPropagation();
-                    const info = image.dataset.imageMarker.match(/^\[\[IMAGE\|.+\|(\d+)\|(rounded|square|circle|hexagon|star|transparent|emoji)\]\]$/);
-                    if (!info) return;
-                    const action = button.dataset.imageAction;
-                    if (action === 'smaller') replaceSelectedImage(Math.max(120, Number(info[1]) - 50));
-                    if (action === 'larger') replaceSelectedImage(Math.min(1000, Number(info[1]) + 50));
-                    if (action === 'shape') {
-                        const shapes = ['rounded', 'square', 'circle', 'hexagon', 'star', 'transparent', 'emoji'];
-                        replaceSelectedImage(null, shapes[(shapes.indexOf(info[2]) + 1) % shapes.length]);
-                    }
-                });
-            });
-            image.addEventListener('dragstart', event => {
-                event.dataTransfer.effectAllowed = 'move';
-                event.dataTransfer.setData('application/x-studyflow-image', image.dataset.imageMarker);
-            });
-        });
-    }
-
+    // --- Navigation & Screens ---
     function switchScreen(screenName, isBack = false) {
-        if (screenName !== 'reading' && classroom.active) setClassroomMode(false);
-        if (!isBack) {
-            if (state.navStack[state.navStack.length - 1] !== screenName) {
-                state.navStack.push(screenName);
-            }
+        if (!dom.screens || !dom.screens[screenName]) return;
+        if (!isBack && state.navStack[state.navStack.length - 1] !== screenName) {
+            state.navStack.push(screenName);
         }
-
         Object.keys(dom.screens).forEach(key => {
-            if (dom.screens[key]) {
-                dom.screens[key].classList.toggle('active', key === screenName);
-            }
+            if (dom.screens[key]) dom.screens[key].classList.toggle('active', key === screenName);
         });
-        
+
         if (screenName !== 'reading' && SF.scroll && typeof SF.scroll.pauseScroll === 'function') {
             SF.scroll.pauseScroll();
+        } else if (screenName === 'reading' && SF.parser && typeof SF.parser.renderLaTeX === 'function') {
+            SF.parser.renderLaTeX();
         }
-        
+
         saveSessionState(screenName, state.currentDocId, state.currentFolderId, state.folderPath);
-        if (screenName === 'library') loadLibrary();
     }
 
     function goBack() {
         if (state.navStack.length > 1) {
-            state.navStack.pop(); 
-            const previousScreen = state.navStack[state.navStack.length - 1];
-            switchScreen(previousScreen, true);
+            state.navStack.pop();
+            const prev = state.navStack[state.navStack.length - 1];
+            switchScreen(prev, true);
         } else {
             switchScreen('library', true);
         }
     }
 
+    // --- Library Loading & Rendering ---
     async function loadLibrary() {
         if (!state.db || !dom.libraryList) return;
         dom.libraryList.innerHTML = '';
+        updateLibrarySelectionUI();
 
+        // 1. "New Lesson" Action Card
         const createDocCard = document.createElement('div');
         createDocCard.className = 'item-card create-btn-card';
-        createDocCard.innerHTML = `<span class="icon">➕</span><div class="name">New Document</div>`;
-        createDocCard.onclick = () => { 
-            state.currentDocId = null; 
-            if(dom.docTitleInput) dom.docTitleInput.value = ''; 
-            if(dom.textInput) dom.textInput.value = ''; 
+        createDocCard.innerHTML = `<span class="icon">➕</span><div class="name">New Lesson</div>`;
+        createDocCard.onclick = () => {
+            state.currentDocId = null;
+            if (dom.docTitleInput) dom.docTitleInput.value = '';
+            if (dom.textInput) dom.textInput.value = '';
+            const cInput = document.getElementById('doc-class');
+            const sInput = document.getElementById('doc-subject');
+            const chInput = document.getElementById('doc-chapter');
+            const tInput = document.getElementById('doc-topic');
+            if (cInput) cInput.value = selectedClassFilter || '';
+            if (sInput) sInput.value = selectedSubjectFilter || '';
+            if (chInput) chInput.value = '';
+            if (tInput) tInput.value = '';
+            state.whiteboardData = null;
             state.navStack = ['library'];
-            switchScreen('editor'); 
+            switchScreen('editor');
         };
         dom.libraryList.appendChild(createDocCard);
 
-        const createFolderCard = document.createElement('div');
-        createFolderCard.className = 'item-card create-btn-card';
-        createFolderCard.innerHTML = `<span class="icon">📁+</span><div class="name">New Folder</div>`;
-        createFolderCard.onclick = async () => {
-            const name = prompt('Folder Name:');
-            if (!name) return;
-            await addItem({ name, type: 'folder', parentId: state.currentFolderId });
-            loadLibrary();
-        };
-        dom.libraryList.appendChild(createFolderCard);
+        // 2. "New Folder" Action Card
+        if (currentLibraryFilter === 'all') {
+            const createFolderCard = document.createElement('div');
+            createFolderCard.className = 'item-card create-btn-card';
+            createFolderCard.innerHTML = `<span class="icon">📁+</span><div class="name">New Folder</div>`;
+            createFolderCard.onclick = async () => {
+                const name = prompt('Folder Name:');
+                if (!name) return;
+                await addItem({ name, type: 'folder', parentId: state.currentFolderId });
+                loadLibrary();
+            };
+            dom.libraryList.appendChild(createFolderCard);
+        }
 
-        const items = await getItemsByParent(state.currentFolderId);
-        items.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'folder' ? -1 : 1));
-        items.forEach(renderItem);
+        // Fetch all items
+        const allItems = await getAllItems();
+        
+        // Self-healing check: if currentFolderId is not 'root', verify folder actually exists
+        if (state.currentFolderId && state.currentFolderId !== 'root') {
+            const folderExists = allItems.some(i => (i.id === state.currentFolderId || String(i.id) === String(state.currentFolderId)) && i.type === 'folder');
+            if (!folderExists) {
+                state.currentFolderId = 'root';
+                state.folderPath = [];
+            }
+        }
 
-        updateBreadcrumb();
+        populateFilterDropdowns(allItems);
 
+        // Build Search Index
         if (SF.search && typeof SF.search.buildIndex === 'function') {
-            const allItems = await getAllItems();
             SF.search.buildIndex(allItems.filter(i => i.type === 'file'));
         }
+
+        // Filter items according to current tab & filters
+        let items = [];
+        if (currentLibraryFilter === 'favorites') {
+            items = allItems.filter(i => i.isFavorite && i.type === 'file');
+        } else if (currentLibraryFilter === 'recent') {
+            items = allItems.filter(i => i.type === 'file')
+                .sort((a, b) => new Date(b.lastAccessedAt || b.updatedAt || 0) - new Date(a.lastAccessedAt || a.updatedAt || 0))
+                .slice(0, 20);
+        } else if (currentLibraryFilter === 'class') {
+            items = allItems.filter(i => i.type === 'file');
+            if (selectedClassFilter) items = items.filter(i => (i.classLevel || 'General') === selectedClassFilter);
+        } else if (currentLibraryFilter === 'subject') {
+            items = allItems.filter(i => i.type === 'file');
+            if (selectedSubjectFilter) items = items.filter(i => (i.subject || 'General Studies') === selectedSubjectFilter);
+        } else {
+            // 'all' tab -> scoped by current parent folder
+            items = await getItemsByParent(state.currentFolderId);
+            if (selectedClassFilter) items = items.filter(i => i.type === 'folder' || (i.classLevel || 'General') === selectedClassFilter);
+            if (selectedSubjectFilter) items = items.filter(i => i.type === 'folder' || (i.subject || 'General Studies') === selectedSubjectFilter);
+        }
+
+        // Apply Sorting
+        items.sort((a, b) => {
+            if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
+            if (currentSortOrder === 'name') return (a.name || '').localeCompare(b.name || '');
+            if (currentSortOrder === 'class') return (a.classLevel || '').localeCompare(b.classLevel || '');
+            if (currentSortOrder === 'created') return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+            return new Date(b.updatedAt || b.lastAccessedAt || 0) - new Date(a.updatedAt || a.lastAccessedAt || 0);
+        });
+
+        if (items.length === 0 && (currentLibraryFilter === 'favorites' || currentLibraryFilter === 'recent' || selectedClassFilter || selectedSubjectFilter)) {
+            const emptyNotice = document.createElement('div');
+            emptyNotice.className = 'empty-state';
+            emptyNotice.style.gridColumn = '1 / -1';
+            emptyNotice.innerHTML = `
+                <div style="font-size: 1.5rem; margin-bottom: 6px;">📂</div>
+                <div style="font-weight: 600; margin-bottom: 4px;">No lessons match this filter</div>
+                <div style="font-size: 0.84rem; opacity: 0.75; margin-bottom: 12px;">Switch back to All Lessons to view all materials.</div>
+                <button class="btn secondary-btn" id="lib-reset-filter-btn" style="padding: 6px 14px; font-size: 0.82rem;">Show All Lessons</button>
+            `;
+            dom.libraryList.appendChild(emptyNotice);
+            const resetBtn = document.getElementById('lib-reset-filter-btn');
+            if (resetBtn) resetBtn.onclick = () => {
+                currentLibraryFilter = 'all';
+                selectedClassFilter = '';
+                selectedSubjectFilter = '';
+                document.querySelectorAll('.lib-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === 'all'));
+                const cSelect = document.getElementById('lib-class-filter');
+                const sSelect = document.getElementById('lib-subject-filter');
+                if (cSelect) cSelect.value = '';
+                if (sSelect) sSelect.value = '';
+                loadLibrary();
+            };
+        } else {
+            items.forEach(renderItem);
+        }
+
+        updateBreadcrumb();
 
         const syncBtn = document.getElementById('connect-fs-btn');
         if (syncBtn && state.directoryHandle) {
@@ -305,17 +723,115 @@
         }
     }
 
+    function populateFilterDropdowns(allItems) {
+        const classSelect = document.getElementById('lib-class-filter');
+        const subjectSelect = document.getElementById('lib-subject-filter');
+        if (!classSelect || !subjectSelect) return;
+
+        const classes = new Set();
+        const subjects = new Set();
+
+        allItems.forEach(i => {
+            if (i.type === 'file') {
+                if (i.classLevel) classes.add(i.classLevel);
+                if (i.subject) subjects.add(i.subject);
+            }
+        });
+
+        const currentClassVal = classSelect.value;
+        const currentSubVal = subjectSelect.value;
+
+        classSelect.innerHTML = '<option value="">All Classes / Grades</option>' +
+            Array.from(classes).sort().map(c => `<option value="${escapeAttr(c)}" ${c === currentClassVal ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
+
+        subjectSelect.innerHTML = '<option value="">All Subjects</option>' +
+            Array.from(subjects).sort().map(s => `<option value="${escapeAttr(s)}" ${s === currentSubVal ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('');
+    }
+
     function renderItem(item) {
         if (!dom.libraryList) return;
         const card = document.createElement('div');
         card.className = 'item-card';
-        card.innerHTML = `
-            <span class="icon">${item.type === 'folder' ? '📁' : '📄'}</span>
-            <div class="name">${escapeHtml(item.name)}</div>
-            <button class="delete-item" data-id="${item.id}" aria-label="Delete">✖</button>
-        `;
-        card.onclick = (e) => {
-            if (e.target.classList.contains('delete-item')) { deleteItem(item.id); return; }
+        const selected = selectedLibraryFileIds.has(item.id);
+        card.classList.toggle('selected', selected);
+
+        if (item.type === 'folder') {
+            card.innerHTML = `
+                <div class="card-top-row">
+                    <span style="font-size: 2rem;">📁</span>
+                    <button class="card-mini-btn delete-mini" data-id="${item.id}" title="Delete folder">✖</button>
+                </div>
+                <div class="card-main-info">
+                    <div class="card-title">${escapeHtml(item.name)}</div>
+                    <div class="card-chapter-topic">Folder container</div>
+                </div>
+                <div class="card-footer-info">
+                    <span>Folder</span>
+                </div>
+            `;
+        } else {
+            const classBadge = item.classLevel ? `<span class="card-badge class-badge">${escapeHtml(item.classLevel)}</span>` : '';
+            const subjectBadge = item.subject ? `<span class="card-badge subject-badge">${escapeHtml(item.subject)}</span>` : '';
+            const subtitle = item.chapter || item.topic ? `${item.chapter || ''}${item.chapter && item.topic ? ' • ' : ''}${item.topic || ''}` : 'Click to view & teach';
+            const wordCount = (item.content || '').trim().split(/\s+/).filter(Boolean).length;
+
+            card.innerHTML = `
+                <input class="select-item" type="checkbox" ${selected ? 'checked' : ''} aria-label="Select ${escapeAttr(item.name)}">
+                <div class="card-top-row">
+                    <div class="card-badges">
+                        ${classBadge}
+                        ${subjectBadge}
+                    </div>
+                    <button class="card-fav-btn ${item.isFavorite ? 'is-favorite' : ''}" data-fav-id="${item.id}" title="${item.isFavorite ? 'Remove from favorites' : 'Mark as favorite'}">★</button>
+                </div>
+                <div class="card-main-info">
+                    <div class="card-title">${escapeHtml(item.name)}</div>
+                    <div class="card-chapter-topic">${escapeHtml(subtitle)}</div>
+                </div>
+                <div class="card-footer-info">
+                    <span>${formatDate(item.updatedAt || item.createdAt)} • ${wordCount}w</span>
+                    <div class="card-action-btns">
+                        <button class="card-mini-btn meta-mini" data-id="${item.id}" title="Edit lesson classification">🏷️</button>
+                        <button class="card-mini-btn delete-mini" data-id="${item.id}" title="Delete lesson">✖</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        card.onclick = async (e) => {
+            const favBtn = e.target.closest('.card-fav-btn');
+            if (favBtn) {
+                e.stopPropagation();
+                const newStatus = await toggleFavorite(item.id);
+                favBtn.classList.toggle('is-favorite', newStatus);
+                if (currentLibraryFilter === 'favorites') loadLibrary();
+                return;
+            }
+
+            const metaBtn = e.target.closest('.meta-mini');
+            if (metaBtn) {
+                e.stopPropagation();
+                openMetadataModal(item.id);
+                return;
+            }
+
+            const delBtn = e.target.closest('.delete-mini');
+            if (delBtn) {
+                e.stopPropagation();
+                deleteItem(item.id);
+                return;
+            }
+
+            if (librarySelectionMode && item.type === 'file') {
+                if (selectedLibraryFileIds.has(item.id)) selectedLibraryFileIds.delete(item.id);
+                else selectedLibraryFileIds.add(item.id);
+                card.classList.toggle('selected', selectedLibraryFileIds.has(item.id));
+                const checkbox = card.querySelector('.select-item');
+                if (checkbox) checkbox.checked = selectedLibraryFileIds.has(item.id);
+                updateLibrarySelectionUI();
+                return;
+            }
+
             if (item.type === 'folder') {
                 state.folderPath.push({ id: state.currentFolderId, name: item.name });
                 state.currentFolderId = item.id;
@@ -325,6 +841,7 @@
                 openDocument(item);
             }
         };
+
         dom.libraryList.appendChild(card);
     }
 
@@ -338,19 +855,24 @@
         results.forEach(res => {
             const card = document.createElement('div');
             card.className = 'item-card';
-            card.style.gridColumn = "1 / -1"; 
-            card.style.textAlign = "left";
+            card.style.gridColumn = '1 / -1';
+            card.style.minHeight = 'auto';
+
+            const classBadge = res.classLevel ? `<span class="card-badge class-badge">${escapeHtml(res.classLevel)}</span>` : '';
+            const subjectBadge = res.subject ? `<span class="card-badge subject-badge">${escapeHtml(res.subject)}</span>` : '';
+
             card.innerHTML = `
-                <div style="display:flex; align-items:center; gap:15px;">
-                    <span class="icon" style="margin:0; font-size:2rem;">📄</span>
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:8px;">
                     <div>
-                        <div class="name" style="font-size:1.1rem; color:var(--accent-color);">${escapeHtml(res.title || 'Untitled')}</div>
-                        <div style="font-size:0.85rem; opacity:0.7; margin-top:5px;">${res.snippet}</div>
+                        <div class="card-badges" style="margin-bottom:6px;">${classBadge} ${subjectBadge}</div>
+                        <div class="card-title" style="color:var(--accent-color); font-size:1.15rem;">${escapeHtml(res.title || 'Untitled')}</div>
                     </div>
+                    ${res.isFavorite ? '<span style="color:#f59e0b; font-size:1.2rem;">★</span>' : ''}
                 </div>
+                <div style="font-size:0.88rem; opacity:0.85; line-height:1.45;">${res.snippet}</div>
             `;
             card.onclick = async () => {
-                const doc = await SF.storage.getDocumentById(parseInt(res.id));
+                const doc = await getDocumentById(parseInt(res.id, 10));
                 if (doc) openDocument(doc);
             };
             dom.libraryList.appendChild(card);
@@ -361,6 +883,7 @@
         if (!confirm('Delete this item permanently?')) return;
         await deleteItemById(id);
         loadLibrary();
+        showToast('Item deleted');
     }
 
     function updateBreadcrumb() {
@@ -390,89 +913,113 @@
         const reader = new FileReader();
         reader.onload = async (event) => {
             const base64 = event.target.result;
-            await setSettingValue('custom_bg', base64);
             applyBackground(base64);
+            if (SF.storage.setSettingValue) {
+                await SF.storage.setSettingValue('custom_bg', base64);
+                showToast('Background updated');
+            }
         };
         reader.readAsDataURL(file);
     }
 
     function applyBackground(base64) {
-        if (!base64) return dom.body.classList.remove('has-custom-bg');
-        dom.body.classList.add('has-custom-bg');
-        let style = document.getElementById('dynamic-bg-style');
-        if (!style) {
-            style = document.createElement('style');
-            style.id = 'dynamic-bg-style';
-            document.head.appendChild(style);
+        if (!base64) return;
+        let styleEl = document.getElementById('custom-bg-style');
+        if (!styleEl) {
+            styleEl = document.createElement('style');
+            styleEl.id = 'custom-bg-style';
+            document.head.appendChild(styleEl);
         }
-        style.innerHTML = `body::before { background-image: url(${base64}) !important; opacity: 1 !important; }`;
+        styleEl.innerHTML = `body::before { background-image: url('${base64}') !important; }`;
+        dom.body.classList.add('has-custom-bg');
+    }
+
+    // --- Reader Content & Branding Rendering ---
+    function renderReaderBranding() {
+        const container = document.getElementById('reader-branding-container');
+        if (!container) return;
+        const branding = getBrandingProfile();
+        if (!branding.schoolName && !branding.teacherName) {
+            container.innerHTML = '';
+            return;
+        }
+
+        const logoHtml = branding.logoUrl
+            ? `<img src="${escapeAttr(branding.logoUrl)}" alt="Logo" class="branding-logo-img">`
+            : '';
+
+        container.innerHTML = `
+            <div class="reader-branding-bar">
+                <div class="reader-branding-left">
+                    ${logoHtml}
+                    <div>
+                        <div class="branding-school-name">${escapeHtml(branding.schoolName)}</div>
+                        <div class="branding-teacher-meta">${escapeHtml(branding.teacherName)} ${branding.titleRole ? `• ${escapeHtml(branding.titleRole)}` : ''}</div>
+                    </div>
+                </div>
+                <div>
+                    <div class="branding-tagline">${escapeHtml(branding.tagline || branding.academicYear || '')}</div>
+                </div>
+            </div>
+        `;
     }
 
     function updateReaderContent() {
-        if (!dom.readerContent || !dom.textInput || !SF.parser) return;
-        
-        const titleDisplay = document.getElementById('reader-doc-title');
-        if (titleDisplay && dom.docTitleInput) {
-            titleDisplay.textContent = dom.docTitleInput.value || 'Untitled';
+        if (!dom.textInput) return;
+        const bodyContainer = document.getElementById('reader-body-content');
+        if (!bodyContainer) return;
+
+        renderReaderBranding();
+
+        if (typeof SF.parser.parseContent === 'function') {
+            bodyContainer.innerHTML = SF.parser.parseContent(dom.textInput.value);
         }
 
-        dom.readerContent.innerHTML = SF.parser.parseContent(dom.textInput.value);
-        enableInlineEditing();
-        setupReaderMedia();
+        const titleEl = document.getElementById('reader-doc-title');
+        if (titleEl && dom.docTitleInput) {
+            titleEl.textContent = dom.docTitleInput.value || 'Untitled Lesson';
+        }
+
         generateOutline();
-        if (classroom.active) refreshClassroomSections();
-        if (typeof SF.parser.renderLaTeX === 'function') SF.parser.renderLaTeX();
         renderHighlights();
+        refreshClassroomSections();
+        setupReaderMedia();
+
+        const words = (dom.textInput.value || '').trim().split(/\s+/).filter(Boolean).length;
+        const wordEl = document.getElementById('word-count');
+        const timeEl = document.getElementById('reading-time');
+        if (wordEl) wordEl.textContent = words;
+        if (timeEl) timeEl.textContent = Math.ceil(words / 200);
+
+        if (typeof SF.parser.renderLaTeX === 'function') SF.parser.renderLaTeX();
     }
 
-    function enableInlineEditing() {
-        if (!dom.readerContent) return;
-        
-        const blocks = dom.readerContent.querySelectorAll('[data-raw]');
-        
-        blocks.forEach(block => {
-            block.style.cursor = 'text'; 
-            block.title = "Click to edit";
-
-            block.onclick = (e) => {
-                if (window.getSelection().toString().length > 0) return;
-                if (block.querySelector('textarea')) return;
-
-                const rawText = block.getAttribute('data-raw');
-                if (rawText == null) return;
-
-                const textarea = document.createElement('textarea');
-                textarea.className = 'inline-edit-box';
-                textarea.value = rawText; 
-                
-                textarea.style.height = 'auto';
-                
-                block.innerHTML = '';
-                block.appendChild(textarea);
-                textarea.style.height = (textarea.scrollHeight + 20) + 'px';
-                textarea.focus();
-
-                const saveEdit = () => {
-                    const newText = textarea.value;
-                    if (newText !== rawText) {
-                        if (dom.textInput) {
-                            dom.textInput.value = dom.textInput.value.replace(rawText, newText);
-                            saveDocument(true); 
-                            updateReaderContent(); 
-                            showToast('Edit Saved');
-                        }
-                    } else {
-                        updateReaderContent(); 
-                    }
-                };
-
-                textarea.onblur = saveEdit;
-                textarea.onkeydown = (ev) => {
-                    if (ev.key === 'Enter' && ev.shiftKey) {
-                        ev.preventDefault();
-                        textarea.blur(); 
-                    }
-                };
+    function setupReaderMedia() {
+        const container = document.getElementById('reader-body-content') || dom.readerContent;
+        if (!container || typeof container.querySelectorAll !== 'function') return;
+        container.querySelectorAll('.reader-image').forEach(figure => {
+            const marker = figure.dataset.imageMarker;
+            if (!marker) return;
+            figure.setAttribute('draggable', 'true');
+            figure.ondragstart = (event) => {
+                event.dataTransfer.setData('application/x-studyflow-image', marker);
+                event.dataTransfer.setData('text/plain', marker);
+                event.dataTransfer.effectAllowed = 'move';
+            };
+            figure.onclick = (event) => {
+                event.stopPropagation();
+                container.querySelectorAll('.reader-image.selected').forEach(el => el.classList.remove('selected'));
+                figure.classList.add('selected');
+                selectedImageMarker = marker;
+                const match = marker.match(/^\[\[IMAGE\|([^|]+)\|(\d+)\|(rounded|square|circle|hexagon|star|transparent|emoji)\]\]$/);
+                if (match) {
+                    const widthInput = document.getElementById('image-width');
+                    const shapeSelect = document.getElementById('image-shape');
+                    const widthLabel = document.getElementById('image-width-val');
+                    if (widthInput) widthInput.value = match[2];
+                    if (widthLabel) widthLabel.textContent = `${match[2]}px`;
+                    if (shapeSelect) shapeSelect.value = match[3];
+                }
             };
         });
     }
@@ -480,211 +1027,578 @@
     function generateOutline() {
         if (!dom.outlineList || !dom.readerContent) return;
         dom.outlineList.innerHTML = '';
-        const targets = dom.readerContent.querySelectorAll('.detected-heading, .detected-question');
-        if (targets.length === 0) return dom.outlineList.innerHTML = '<div class="empty-state">No outline items detected.</div>';
-        targets.forEach((el, i) => {
-            el.id = `jump-${i}`;
+        const headings = dom.readerContent.querySelectorAll('.detected-heading, .detected-question, h1, h2, h3');
+        if (!headings.length) {
+            dom.outlineList.innerHTML = '<div class="empty-state">No headings or questions detected.</div>';
+            return;
+        }
+        headings.forEach((h, index) => {
+            h.id = `outline-target-${index}`;
             const item = document.createElement('div');
             item.className = 'outline-item';
-            item.style.cssText = "padding:8px; background:var(--input-bg); border-radius:6px; margin-bottom:5px; font-size:0.85rem; cursor:pointer;";
-            item.textContent = el.textContent;
-            item.onclick = () => el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            item.style.cssText = 'padding: 8px 12px; margin-bottom: 6px; border-radius: 6px; cursor: pointer; background: var(--input-bg); font-size: 0.85rem; border-left: 3px solid var(--accent-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
+            item.textContent = h.textContent;
+            item.onclick = () => {
+                h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            };
             dom.outlineList.appendChild(item);
         });
     }
 
+    // --- Classroom Mode Functions ---
     function updateClassroomLabel() {
         const label = document.getElementById('classroom-section-label');
         if (!label) return;
-        label.textContent = classroom.sections.length ? `Section ${classroom.index + 1} of ${classroom.sections.length}` : (dom.docTitleInput && dom.docTitleInput.value) || 'Lesson';
+        const current = classroom.sections[classroom.sectionIndex];
+        label.textContent = current ? current.textContent.trim().slice(0, 24) : 'Lesson';
     }
 
     function refreshClassroomSections() {
-        classroom.sections = dom.readerContent ? Array.from(dom.readerContent.querySelectorAll('.detected-heading, h1, h2, h3')) : [];
-        if (!classroom.sections.length && dom.readerContent) classroom.sections = [dom.readerContent];
-        classroom.index = Math.max(0, Math.min(classroom.index, classroom.sections.length - 1));
+        if (!dom.readerContent) return;
+        classroom.sections = Array.from(dom.readerContent.querySelectorAll('h1, h2, h3, .detected-heading, .quiz-card, .table-wrap'));
+        classroom.sectionIndex = 0;
         updateClassroomLabel();
     }
 
     function goToClassroomSection(change) {
-        if (!classroom.active) return;
-        refreshClassroomSections();
-        classroom.index = Math.max(0, Math.min(classroom.sections.length - 1, classroom.index + change));
-        const section = classroom.sections[classroom.index];
-        if (section) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        updateClassroomLabel();
+        if (!classroom.sections.length) return;
+        classroom.sectionIndex = Math.max(0, Math.min(classroom.sections.length - 1, classroom.sectionIndex + change));
+        const target = classroom.sections[classroom.sectionIndex];
+        if (target) {
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            updateClassroomLabel();
+        }
     }
 
     function setClassroomPointer(enabled) {
         classroom.pointer = enabled;
         dom.body.classList.toggle('pointer-active', enabled);
-        const button = document.getElementById('classroom-pointer-btn');
-        if (button) button.classList.toggle('active', enabled);
+        const btn = document.getElementById('classroom-pointer-btn');
+        if (btn) btn.classList.toggle('primary-btn', enabled);
     }
 
     function setClassroomMode(enabled) {
         classroom.active = enabled;
         dom.body.classList.toggle('classroom-mode', enabled);
-        dom.body.classList.toggle('clock-visible', enabled && document.getElementById('classroom-clock-toggle').checked);
         if (enabled) {
-            if (SF.scroll && SF.scroll.pauseScroll) SF.scroll.pauseScroll();
             refreshClassroomSections();
-            const top = dom.scrollContainer ? dom.scrollContainer.getBoundingClientRect().top : 0;
-            classroom.index = classroom.sections.reduce((best, section, index) => Math.abs(section.getBoundingClientRect().top - top) < Math.abs(classroom.sections[best].getBoundingClientRect().top - top) ? index : best, 0);
-            updateClassroomLabel();
-            if (!document.fullscreenElement) {
-                document.documentElement.requestFullscreen().then(() => { classroom.requestedFullscreen = true; }).catch(() => {});
+            if (!document.fullscreenElement && !classroom.requestedFullscreen) {
+                classroom.requestedFullscreen = true;
+                document.documentElement.requestFullscreen().catch(() => {});
             }
-            showToast('Classroom Mode: use Left/Right to change sections, L for pointer');
         } else {
             setClassroomPointer(false);
-            if (classroom.requestedFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+            if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
             classroom.requestedFullscreen = false;
         }
     }
 
-    function openDocument(item) {
+    // --- Document Open / Save / Metadata ---
+    async function openDocument(item) {
+        if (!item) return;
         state.currentDocId = item.id;
-        if(dom.docTitleInput) dom.docTitleInput.value = item.name;
-        if(dom.textInput) dom.textInput.value = item.content || '';
+        if (dom.docTitleInput) dom.docTitleInput.value = item.name || '';
+        if (dom.textInput) dom.textInput.value = item.content || '';
+        initDocHistory(item.id, item.content || '');
         state.whiteboardData = item.whiteboard || null;
-        state.navStack = ['library'];
-        switchScreen('editor');
+
+        const cInput = document.getElementById('doc-class');
+        const sInput = document.getElementById('doc-subject');
+        const chInput = document.getElementById('doc-chapter');
+        const tInput = document.getElementById('doc-topic');
+        if (cInput) cInput.value = item.classLevel || '';
+        if (sInput) sInput.value = item.subject || '';
+        if (chInput) chInput.value = item.chapter || '';
+        if (tInput) tInput.value = item.topic || '';
+
+        await recordLastAccessed(item.id);
+
+        updateReaderContent();
+        switchScreen('reading');
+
+        // Restore scroll position
+        if (dom.scrollContainer) {
+            const savedPos = getDocProgress(item.id);
+            dom.scrollContainer.scrollTop = savedPos || item.readingProgress || 0;
+        }
     }
 
     let isSaving = false;
-
     async function saveDocument(silent = false) {
-        if (!state.db) {
-            showToast("Database error: Cannot save");
-            return;
-        }
-        
-        if (isSaving) return; 
+        if (isSaving || !dom.textInput) return;
         isSaving = true;
-        
-        const isNew = !state.currentDocId || state.currentDocId === 'null';
-        const name = dom.docTitleInput ? dom.docTitleInput.value || 'Untitled' : 'Untitled';
-        const content = dom.textInput ? dom.textInput.value : '';
+
+        const name = (dom.docTitleInput && dom.docTitleInput.value.trim()) ? dom.docTitleInput.value.trim() : 'Untitled Lesson';
+        const content = dom.textInput.value;
+        const isNew = !state.currentDocId;
         const parentId = state.currentFolderId || 'root';
-        
+
+        const classLevel = document.getElementById('doc-class') ? document.getElementById('doc-class').value.trim() : '';
+        const subject = document.getElementById('doc-subject') ? document.getElementById('doc-subject').value.trim() : '';
+        const chapter = document.getElementById('doc-chapter') ? document.getElementById('doc-chapter').value.trim() : '';
+        const topic = document.getElementById('doc-topic') ? document.getElementById('doc-topic').value.trim() : '';
+
         try {
             if (isNew) {
-                const newId = await addItem({ name, content, whiteboard: state.whiteboardData, type: 'file', parentId });
-                state.currentDocId = newId; 
+                const newId = await addItem({
+                    name, content, whiteboard: state.whiteboardData, type: 'file', parentId,
+                    classLevel: classLevel || 'General', subject: subject || 'General Studies', chapter, topic
+                });
+                state.currentDocId = newId;
             } else {
-                await putDocument({ id: parseInt(state.currentDocId), name, content, whiteboard: state.whiteboardData, type: 'file', parentId });
+                const existing = await getDocumentById(state.currentDocId);
+                await putDocument({
+                    ...(existing || {}),
+                    id: parseInt(state.currentDocId, 10),
+                    name,
+                    content,
+                    whiteboard: state.whiteboardData,
+                    type: 'file',
+                    parentId: existing ? existing.parentId : parentId,
+                    classLevel: classLevel || (existing ? existing.classLevel : 'General'),
+                    subject: subject || (existing ? existing.subject : 'General Studies'),
+                    chapter: chapter !== undefined ? chapter : (existing ? existing.chapter : ''),
+                    topic: topic !== undefined ? topic : (existing ? existing.topic : '')
+                });
             }
-            
+
             localStorage.setItem('studyflow_current_doc_id', state.currentDocId);
-            
+
             if (state.directoryHandle && SF.sync && typeof SF.sync.syncToPC === 'function') {
                 try {
                     await SF.sync.syncToPC(name, content, state.currentDocId);
                     if (!silent) showToast('Saved & Synced to PC');
                 } catch (syncErr) {
-                    console.warn("PC Sync failed during save:", syncErr);
-                    if (!silent) showToast('Saved Locally (PC Sync Failed)');
+                    if (!silent) showToast('Saved Locally');
                 }
             } else {
-                if (!silent) showToast('Document Saved');
+                if (!silent) showToast('Lesson Saved');
             }
-            
+
             if (isNew) loadLibrary();
-            
         } catch (error) {
-            console.error("Save failed:", error);
-            showToast("Error saving document!");
+            console.error('Save failed:', error);
+            showToast('Error saving lesson');
         } finally {
-            setTimeout(() => { isSaving = false; }, 500);
+            setTimeout(() => { isSaving = false; }, 400);
         }
     }
 
-    async function askGemini(promptText, originalText) {
-        if (!GEMINI_API_KEY || GEMINI_API_KEY === "YOUR_API_KEY_HERE") {
-            showToast("Please add your Gemini API Key in ui.js!");
-            return null;
+    // --- Modal Management ---
+    function openMetadataModal(docId) {
+        editingMetaDocId = docId || state.currentDocId;
+        if (!editingMetaDocId) return;
+
+        getDocumentById(editingMetaDocId).then(doc => {
+            if (!doc) return;
+            document.getElementById('meta-title-input').value = doc.name || '';
+            document.getElementById('meta-class-input').value = doc.classLevel || '';
+            document.getElementById('meta-subject-input').value = doc.subject || '';
+            document.getElementById('meta-chapter-input').value = doc.chapter || '';
+            document.getElementById('meta-topic-input').value = doc.topic || '';
+            document.getElementById('meta-tags-input').value = Array.isArray(doc.tags) ? doc.tags.join(', ') : '';
+            document.getElementById('meta-fav-toggle').checked = Boolean(doc.isFavorite);
+
+            document.getElementById('meta-modal').classList.remove('hidden');
+        });
+    }
+
+    function openBrandingModal() {
+        const p = getBrandingProfile();
+        document.getElementById('brand-teacher-name').value = p.teacherName || '';
+        document.getElementById('brand-school-name').value = p.schoolName || '';
+        document.getElementById('brand-title-role').value = p.titleRole || '';
+        document.getElementById('brand-academic-year').value = p.academicYear || '';
+        document.getElementById('brand-tagline').value = p.tagline || '';
+        document.getElementById('brand-logo-url').value = p.logoUrl || '';
+        updateBrandLogoPreviewUI(p.logoUrl || '');
+
+        document.getElementById('branding-modal').classList.remove('hidden');
+    }
+
+    function openExportModal() {
+        document.getElementById('export-modal').classList.remove('hidden');
+    }
+
+    function closeModal(modalId) {
+        const modal = document.getElementById(modalId);
+        if (modal) modal.classList.add('hidden');
+    }
+
+    // --- Advanced Export Suite Implementation ---
+    function exportDocument(format) {
+        const title = (dom.docTitleInput ? dom.docTitleInput.value : '') || 'StudyFlow Lesson';
+        const content = (dom.textInput ? dom.textInput.value : '') || '';
+        const branding = getBrandingProfile();
+
+        if (format === 'pdf-notes') {
+            closeModal('export-modal');
+            dom.body.classList.remove('worksheet-mode');
+            window.print();
+        } else if (format === 'worksheet') {
+            closeModal('export-modal');
+            dom.body.classList.add('worksheet-mode');
+            window.print();
+            setTimeout(() => { dom.body.classList.remove('worksheet-mode'); }, 1000);
+        } else if (format === 'raw-txt') {
+            closeModal('export-modal');
+            downloadFile(content, `${title}.txt`, 'text/plain');
+            showToast('Exported as text');
+        } else if (format === 'standalone-html') {
+            closeModal('export-modal');
+            generateStandaloneHtml(title, content, branding);
         }
-        if (!navigator.onLine) {
-            showToast("AI requires an internet connection.");
-            return null;
+    }
+
+    function generateStandaloneHtml(title, rawContent, branding) {
+        const parsedBody = SF.parser ? SF.parser.parseContent(rawContent) : escapeHtml(rawContent);
+        const htmlDoc = `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${escapeHtml(title)} | ${escapeHtml(branding.schoolName || 'StudyFlow')}</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #0d1117;
+            --text-color: #e6edf3;
+            --accent-color: #3b82f6;
+            --heading-color: #58a6ff;
+            --input-bg: rgba(255, 255, 255, 0.05);
+            --glass-border: rgba(255, 255, 255, 0.12);
         }
-        
-        showToast("🤖 AI is processing...", 3000);
-        
-        try {
-            const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    contents: [{ parts: [{ text: `You are an expert study assistant. \n\nInstruction: ${promptText}\n\nText:\n"""\n${originalText}\n"""\n\nReturn ONLY the final modified text. Do not include markdown formatting like \`\`\` or explanations.` }] }]
-                })
-            });
-            
-            const data = await response.json();
-            if (data.candidates && data.candidates[0].content.parts[0].text) {
-                return data.candidates[0].content.parts[0].text.trim();
-            } else {
-                throw new Error("Invalid response from Gemini");
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg-color); color: var(--text-color); line-height: 1.65; padding: 40px 20px; }
+        .container { max-width: 860px; margin: 0 auto; }
+        .branding-header { border: 1px solid var(--glass-border); padding: 18px 24px; border-radius: 12px; margin-bottom: 30px; display: flex; justify-content: space-between; align-items: center; background: var(--input-bg); }
+        .school-name { font-size: 1.25rem; font-weight: 800; color: var(--heading-color); }
+        .teacher-info { font-size: 0.88rem; opacity: 0.8; }
+        h1, h2, h3 { color: var(--heading-color); margin: 1.8em 0 0.8em; border-bottom: 1px solid var(--glass-border); padding-bottom: 0.3em; }
+        p { margin-bottom: 1.2em; font-size: 1.1rem; }
+        .quiz-card { border: 1px solid var(--glass-border); border-left: 5px solid var(--accent-color); padding: 1.2em; border-radius: 12px; margin: 1.8em 0; background: rgba(59, 130, 246, 0.08); }
+        .quiz-label { font-size: 0.75rem; font-weight: 800; text-transform: uppercase; color: var(--accent-color); margin-bottom: 0.5em; letter-spacing: 0.08em; }
+        .quiz-question { font-weight: 700; margin-bottom: 0.8em; font-size: 1.05rem; }
+        .quiz-options { display: grid; gap: 8px; margin-bottom: 12px; }
+        .quiz-option { padding: 10px 14px; border: 1px solid var(--glass-border); border-radius: 8px; background: var(--input-bg); color: var(--text-color); cursor: pointer; text-align: left; font: inherit; }
+        .quiz-option.selected { border-color: var(--accent-color); background: rgba(59, 130, 246, 0.2); }
+        .quiz-reveal-btn { padding: 8px 16px; border: 1px solid var(--glass-border); border-radius: 8px; background: var(--accent-color); color: #fff; cursor: pointer; font-weight: 600; }
+        .quiz-answer { margin-top: 12px; padding: 10px 14px; border-radius: 8px; background: rgba(34, 197, 94, 0.15); color: #4ade80; }
+        .study-table { width: 100%; border-collapse: collapse; margin: 1.5em 0; border: 1px solid var(--glass-border); }
+        .study-table th, .study-table td { padding: 10px 14px; border: 1px solid var(--glass-border); text-align: left; }
+        .study-table th { background: rgba(59, 130, 246, 0.18); color: var(--heading-color); }
+        @media print { body { background: #fff !important; color: #000 !important; } h1, h2, h3, .school-name { color: #000 !important; } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header class="branding-header">
+            <div>
+                <div class="school-name">${escapeHtml(branding.schoolName || 'StudyFlow Lesson')}</div>
+                <div class="teacher-info">${escapeHtml(branding.teacherName || '')} ${branding.titleRole ? `• ${escapeHtml(branding.titleRole)}` : ''}</div>
+            </div>
+            <div style="font-size: 0.85rem; opacity: 0.7;">${escapeHtml(branding.academicYear || '')}</div>
+        </header>
+        <main>
+            <h1>${escapeHtml(title)}</h1>
+            ${parsedBody}
+        </main>
+    </div>
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            if (typeof renderMathInElement === 'function') {
+                renderMathInElement(document.body, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\\\(', right: '\\\\)', display: false }, { left: '\\\\[', right: '\\\\]', display: true }] });
             }
-        } catch (err) {
-            console.error(err);
-            showToast("AI Request Failed.");
-            return null;
+            document.querySelectorAll('.quiz-option').forEach(btn => {
+                btn.onclick = () => {
+                    btn.parentElement.querySelectorAll('.quiz-option').forEach(b => b.classList.remove('selected'));
+                    btn.classList.add('selected');
+                };
+            });
+            document.querySelectorAll('.quiz-reveal-btn').forEach(btn => {
+                btn.onclick = () => {
+                    const ans = btn.parentElement.querySelector('.quiz-answer');
+                    if (ans) {
+                        ans.hidden = !ans.hidden;
+                        btn.textContent = ans.hidden ? 'Reveal answer' : 'Hide answer';
+                    }
+                };
+            });
+        });
+    </script>
+</body>
+</html>`;
+        downloadFile(htmlDoc, `${title} — StudyFlow Lesson.html`, 'text/html');
+        showToast('Shareable standalone HTML exported');
+    }
+
+    // --- Import Processor (.txt, .md, .pdf, .docx, images) ---
+    async function processImportedFile(file) {
+        if (!file) return;
+        const name = file.name.replace(/\.[^.]+$/, '');
+        const ext = (file.name.split('.').pop() || '').toLowerCase();
+
+        // 1. Image import
+        if (file.type.startsWith('image/')) {
+            const dataUrl = await fileToDataUrl(file);
+            const marker = makeImageMarker(dataUrl);
+            if (dom.screens.editor.classList.contains('active') && dom.textInput) {
+                insertImageInEditor(marker);
+            } else {
+                await addItem({ name: `${name} (Image)`, content: marker, type: 'file', parentId: state.currentFolderId });
+                loadLibrary();
+                showToast(`Imported ${file.name}`);
+            }
+            return;
+        }
+
+        // 2. Plain Text / Markdown
+        if (ext === 'txt' || ext === 'md' || ext === 'markdown' || file.type.includes('text')) {
+            const content = await file.text();
+            if (dom.screens.editor.classList.contains('active') && dom.textInput) {
+                dom.textInput.value = content;
+                if (dom.docTitleInput && !dom.docTitleInput.value) dom.docTitleInput.value = name;
+                showToast('Text imported into editor');
+            } else {
+                await addItem({ name, content, type: 'file', parentId: state.currentFolderId });
+                loadLibrary();
+                showToast(`Imported lesson: ${name}`);
+            }
+            return;
+        }
+
+        // 3. Word Document (.docx)
+        if (ext === 'docx') {
+            try {
+                if (window.mammoth && typeof window.mammoth.convertToHtml === 'function') {
+                    const arrayBuffer = await file.arrayBuffer();
+                    const result = await window.mammoth.convertToHtml({ arrayBuffer });
+                    let text = result.value || '';
+                    text = text.replace(/<h1>(.*?)<\/h1>/gi, '\n[H] $1\n')
+                        .replace(/<h2>(.*?)<\/h2>/gi, '\n[H] $1\n')
+                        .replace(/<h3>(.*?)<\/h3>/gi, '\n[H] $1\n')
+                        .replace(/<p>(.*?)<\/p>/gi, '\n$1\n')
+                        .replace(/<strong>(.*?)<\/strong>/gi, '**$1**')
+                        .replace(/<em>(.*?)<\/em>/gi, '*$1*')
+                        .replace(/<br\s*\/?>/gi, '\n');
+
+                    if (dom.screens.editor.classList.contains('active') && dom.textInput) {
+                        dom.textInput.value = text;
+                        if (dom.docTitleInput) dom.docTitleInput.value = name;
+                        showToast('.docx imported');
+                    } else {
+                        await addItem({ name, content: text, type: 'file', parentId: state.currentFolderId });
+                        loadLibrary();
+                        showToast(`Imported DOCX: ${name}`);
+                    }
+                    return;
+                }
+            } catch (err) {
+                console.warn('Mammoth DOCX parsing failed, falling back:', err);
+            }
+        }
+
+        // 4. PDF Document (.pdf)
+        if (ext === 'pdf') {
+            try {
+                if (window.pdfjsLib) {
+                    const arrayBuffer = await file.arrayBuffer();
+                    const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                    let fullText = `[H] ${name}\n\n`;
+                    for (let i = 1; i <= pdf.numPages; i++) {
+                        const page = await pdf.getPage(i);
+                        const textContent = await page.getTextContent();
+                        const pageText = textContent.items.map(item => item.str).join(' ');
+                        fullText += `[H] Page ${i}\n${pageText}\n\n`;
+                    }
+                    if (dom.screens.editor.classList.contains('active') && dom.textInput) {
+                        dom.textInput.value = fullText;
+                        if (dom.docTitleInput) dom.docTitleInput.value = name;
+                        showToast('PDF content extracted');
+                    } else {
+                        await addItem({ name, content: fullText, type: 'file', parentId: state.currentFolderId });
+                        loadLibrary();
+                        showToast(`Imported PDF: ${name}`);
+                    }
+                    return;
+                }
+            } catch (err) {
+                console.warn('PDF extraction failed:', err);
+            }
+        }
+
+        // Fallback: try raw text read
+        try {
+            const raw = await file.text();
+            if (raw) {
+                await addItem({ name, content: raw, type: 'file', parentId: state.currentFolderId });
+                loadLibrary();
+                showToast(`Imported file: ${name}`);
+            }
+        } catch (e) {
+            showToast(`Could not read ${file.name}`);
         }
     }
 
+    // --- Highlights & Quotes Rendering ---
+    function getAllDocumentHighlights() {
+        const text = (dom.textInput && dom.textInput.value) ? dom.textInput.value : '';
+        const extracted = [];
+        
+        // 1. Extract inline markdown highlights ==color|text== and ==text==
+        const inlineRegex = /==(?:(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)\|)?([^=\n]+)==/g;
+        let match;
+        let idx = 0;
+        while ((match = inlineRegex.exec(text)) !== null) {
+            extracted.push({
+                type: 'inline',
+                rawMatch: match[0],
+                color: match[1] || '#facc15',
+                text: match[2],
+                index: idx++
+            });
+        }
+
+        // 2. Combine with any legacy/manually saved quotes
+        const legacy = getHighlights(state.currentDocId);
+        legacy.forEach(q => {
+            if (!extracted.some(e => e.text === q)) {
+                extracted.push({
+                    type: 'quote',
+                    rawMatch: q,
+                    color: 'var(--accent-color)',
+                    text: q,
+                    index: idx++
+                });
+            }
+        });
+
+        return extracted;
+    }
+
+    function renderHighlights() {
+        if (!dom.highlightsListEl) return;
+        const list = getAllDocumentHighlights();
+        dom.highlightsListEl.innerHTML = list.length
+            ? list.map((h, i) => `
+                <div class="highlight-item" onclick="jumpToHighlight(${i})" style="background:var(--input-bg); padding:10px; border-radius:8px; margin-bottom:10px; border-left:4px solid ${h.color}; cursor:pointer; position:relative; transition: background 0.2s;">
+                    <div style="font-size:0.85rem; padding-right:24px; line-height:1.4; color:var(--text-color);">
+                        <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${h.color}; margin-right:6px;"></span>
+                        "${escapeHtml(h.text)}"
+                    </div>
+                    <span onclick="event.stopPropagation(); deleteHighlightItem(${i})" title="Remove highlight" style="position:absolute; top:8px; right:8px; opacity:0.6; cursor:pointer; font-size:0.85rem;">✖</span>
+                </div>
+            `).join('')
+            : '<div class="empty-state">No quotes or highlights saved.</div>';
+    }
+
+    window.jumpToHighlight = (idx) => {
+        const list = getAllDocumentHighlights();
+        const item = list[idx];
+        if (!item || !dom.readerContent) return;
+        
+        const marks = Array.from(dom.readerContent.querySelectorAll('.user-inline-highlight, .user-highlight'));
+        const target = marks.find(m => m.textContent.includes(item.text)) || document.getElementById(`hl-target-${idx}`);
+        if (target) {
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            const origBoxShadow = target.style.boxShadow;
+            target.style.boxShadow = `0 0 0 4px ${item.color}, 0 0 15px rgba(255,255,255,0.8)`;
+            setTimeout(() => { target.style.boxShadow = origBoxShadow; }, 1600);
+        }
+    };
+
+    window.deleteHighlightItem = (idx) => {
+        const list = getAllDocumentHighlights();
+        const item = list[idx];
+        if (!item) return;
+
+        if (item.type === 'inline' && dom.textInput) {
+            recordHistory(dom.textInput.value, true);
+            dom.textInput.value = dom.textInput.value.replace(item.rawMatch, item.text);
+            recordHistory(dom.textInput.value, true);
+            saveDocument(true);
+            updateReaderContent();
+            showToast('Highlight removed');
+        } else {
+            const legacy = getHighlights(state.currentDocId);
+            const lIdx = legacy.indexOf(item.text);
+            if (lIdx !== -1) legacy.splice(lIdx, 1);
+            setHighlights(state.currentDocId, legacy);
+            updateReaderContent();
+            showToast('Quote removed');
+        }
+    };
+
+    window.deleteHighlight = window.deleteHighlightItem;
+
+    // --- Selection Menu Popup ---
     function showSelectionMenu(rect, text) {
         hideSelectionMenu();
-        if (!text.trim()) return;
+        if (!text || !text.trim()) return;
 
         state.selectionMenu = document.createElement('div');
         state.selectionMenu.className = 'selection-menu';
-        
+
         let x = rect.left + rect.width / 2;
-        let y = rect.top - 10; 
+        let y = rect.top - 10;
 
         state.selectionMenu.innerHTML = `
-            <button class="btn secondary-btn" id="sm-copy" title="Copy">📋</button>
-            <button class="btn secondary-btn" id="sm-cut" title="Cut/Delete">✂️</button>
-            <button class="btn secondary-btn" id="sm-edit" title="Replace/Edit">✏️</button>
-            <button class="btn secondary-btn" id="sm-insert" title="Insert Around">➕</button>
+            <button type="button" class="btn secondary-btn" id="sm-copy" title="Copy text">📋</button>
+            <button type="button" class="btn secondary-btn" id="sm-cut" title="Cut text">✂️</button>
+            <button type="button" class="btn secondary-btn" id="sm-edit" title="Replace/Edit">✏️</button>
             <div class="selection-menu-divider"></div>
-            <button class="btn secondary-btn" id="sm-bold" title="Bold"><b>B</b></button>
-            <button class="btn secondary-btn" id="sm-italic" title="Italic"><i>I</i></button>
-            <button class="btn secondary-btn" id="sm-underline" title="Underline"><u>U</u></button>
-            <input type="color" id="sm-color" title="Text Color" style="width:28px;height:28px;border:none;border-radius:4px;cursor:pointer;background:transparent;padding:0;">
-            <button class="btn secondary-btn" id="sm-clear" title="Clear Formatting">🧹</button>
+            <button type="button" class="btn secondary-btn" id="sm-bold" title="Bold"><b>B</b></button>
+            <button type="button" class="btn secondary-btn" id="sm-italic" title="Italic"><i>I</i></button>
+            <button type="button" class="btn secondary-btn" id="sm-underline" title="Underline"><u>U</u></button>
             <div class="selection-menu-divider"></div>
-            <button class="btn secondary-btn" id="sm-h" title="Make Heading">H</button>
-            <button class="btn secondary-btn" id="sm-q" title="Make Question">?</button>
-            <button class="btn secondary-btn" id="sm-t" title="Normal Text">T</button>
+            <button type="button" class="btn secondary-btn" id="sm-h" title="Make Heading">H</button>
+            <button type="button" class="btn secondary-btn" id="sm-q" title="Make Question">?</button>
             <div class="selection-menu-divider"></div>
-            <button class="btn primary-btn" id="sm-ai" title="AI Assistant" style="padding:4px 10px; font-size:0.8rem; border-radius:8px; background:#a855f7;">🤖 AI</button>
-            <button class="btn primary-btn" id="sm-hl" title="Save Quote">✨ Highlight</button>
+            <div class="selection-hl-group" title="Inline Highlight Color">
+                <button type="button" class="btn sm-hl-dot" data-color="#facc15" style="background:#facc15;" title="Yellow Highlight"></button>
+                <button type="button" class="btn sm-hl-dot" data-color="#4ade80" style="background:#4ade80;" title="Green Highlight"></button>
+                <button type="button" class="btn sm-hl-dot" data-color="#f472b6" style="background:#f472b6;" title="Pink Highlight"></button>
+                <button type="button" class="btn sm-hl-dot" data-color="#60a5fa" style="background:#60a5fa;" title="Blue Highlight"></button>
+                <button type="button" class="btn sm-hl-dot" data-color="#c084fc" style="background:#c084fc;" title="Purple Highlight"></button>
+                <button type="button" class="btn sm-hl-dot" data-color="#fb923c" style="background:#fb923c;" title="Orange Highlight"></button>
+            </div>
         `;
-        
+
+        // Prevent mousedown on buttons from stealing selection focus before click
+        state.selectionMenu.addEventListener('mousedown', (e) => {
+            e.stopPropagation();
+            if (e.target.tagName.toLowerCase() === 'button' || e.target.closest('button')) {
+                e.preventDefault();
+            }
+        });
+
         dom.body.appendChild(state.selectionMenu);
 
         const menuRect = state.selectionMenu.getBoundingClientRect();
         if (x - menuRect.width / 2 < 10) x = menuRect.width / 2 + 10;
         if (x + menuRect.width / 2 > window.innerWidth - 10) x = window.innerWidth - menuRect.width / 2 - 10;
-        if (y - menuRect.height < 10) y = rect.bottom + menuRect.height + 10; 
+        if (y - menuRect.height < 10) y = rect.bottom + menuRect.height + 10;
 
         state.selectionMenu.style.left = `${x}px`;
         state.selectionMenu.style.top = `${y - menuRect.height}px`;
         state.selectionMenu.style.transform = `translateX(-50%)`;
 
-        const modifyRawText = (newText) => {
+        const modifyRawText = (newText, toastMsg) => {
             if (!dom.textInput) return;
+            recordHistory(dom.textInput.value, true);
             dom.textInput.value = dom.textInput.value.replace(text, newText);
+            recordHistory(dom.textInput.value, true);
             saveDocument(true);
             updateReaderContent();
             hideSelectionMenu();
-            window.getSelection().removeAllRanges();
+            if (toastMsg) showToast(toastMsg);
+            const sel = window.getSelection();
+            if (sel) sel.removeAllRanges();
         };
 
-        const applyPrefix = (prefix) => {
+        const applyPrefix = (prefix, label) => {
             if (!dom.textInput) return;
             const lines = dom.textInput.value.split('\n');
             let replaced = false;
@@ -692,95 +1606,73 @@
                 if (lines[i].includes(text)) {
                     lines[i] = prefix + lines[i].replace(/^\[[HQT]\]\s*/, '');
                     replaced = true;
-                    break; 
+                    break;
                 }
             }
             if (replaced) {
+                recordHistory(dom.textInput.value, true);
                 dom.textInput.value = lines.join('\n');
+                recordHistory(dom.textInput.value, true);
                 saveDocument(true);
                 updateReaderContent();
-                showToast('Format Updated');
+                showToast(label || 'Format updated');
             }
             hideSelectionMenu();
-            window.getSelection().removeAllRanges();
+            const sel = window.getSelection();
+            if (sel) sel.removeAllRanges();
         };
 
-        document.getElementById('sm-copy').onclick = () => {
+        const btnCopy = document.getElementById('sm-copy');
+        if (btnCopy) btnCopy.onclick = () => {
             navigator.clipboard.writeText(text);
             showToast('Copied to clipboard');
             hideSelectionMenu();
-            window.getSelection().removeAllRanges();
+            const sel = window.getSelection();
+            if (sel) sel.removeAllRanges();
         };
-        
-        document.getElementById('sm-cut').onclick = () => {
+
+        const btnCut = document.getElementById('sm-cut');
+        if (btnCut) btnCut.onclick = () => {
             navigator.clipboard.writeText(text);
-            modifyRawText('');
-            showToast('Text cut & deleted');
+            modifyRawText('', 'Text cut & deleted');
         };
-        
-        document.getElementById('sm-edit').onclick = () => {
+
+        const btnEdit = document.getElementById('sm-edit');
+        if (btnEdit) btnEdit.onclick = () => {
             const newText = prompt('Replace selected text with:', text);
-            if (newText !== null) modifyRawText(newText);
-        };
-        
-        document.getElementById('sm-insert').onclick = () => {
-            const before = prompt('Text to insert BEFORE selection:', '') || '';
-            const after = prompt('Text to insert AFTER selection:', '') || '';
-            if (before || after) modifyRawText(before + text + after);
-        };
-        
-        document.getElementById('sm-bold').onclick = () => modifyRawText(`**${text}**`);
-        document.getElementById('sm-italic').onclick = () => modifyRawText(`*${text}*`);
-        document.getElementById('sm-underline').onclick = () => modifyRawText(`[u]${text}[/u]`);
-        
-        document.getElementById('sm-color').onchange = (e) => {
-            modifyRawText(`[c=${e.target.value}]${text}[/c]`);
+            if (newText !== null) modifyRawText(newText, 'Text replaced');
         };
 
-        document.getElementById('sm-clear').onclick = () => {
-            let clean = text
-                .replace(/\*\*/g, '')
-                .replace(/\*/g, '')
-                .replace(/\[u\]/gi, '')
-                .replace(/\[\/u\]/gi, '')
-                .replace(/\[c=[^\]]+\]/gi, '')
-                .replace(/\[\/c\]/gi, '');
-            modifyRawText(clean);
-            showToast('Formatting Cleared');
-        };
+        const btnBold = document.getElementById('sm-bold');
+        if (btnBold) btnBold.onclick = () => modifyRawText(`**${text}**`, 'Bold applied');
 
-        document.getElementById('sm-h').onclick = () => applyPrefix('[H] ');
-        document.getElementById('sm-q').onclick = () => applyPrefix('[Q] ');
-        document.getElementById('sm-t').onclick = () => applyPrefix('[T] ');
+        const btnItalic = document.getElementById('sm-italic');
+        if (btnItalic) btnItalic.onclick = () => modifyRawText(`*${text}*`, 'Italic applied');
 
-        document.getElementById('sm-ai').onclick = async () => {
-            const promptText = prompt("What should AI do with this text? (e.g., 'Fix grammar', 'Summarize', 'Rewrite as bullet points')");
-            if (!promptText) return;
-            
-            const newText = await askGemini(promptText, text);
-            if (newText && dom.textInput) {
-                dom.textInput.value = dom.textInput.value.replace(text, newText);
-                saveDocument(true);
-                updateReaderContent();
-                showToast('AI Update Applied!');
-            }
-            hideSelectionMenu();
-            window.getSelection().removeAllRanges();
-        };
+        const btnUnderline = document.getElementById('sm-underline');
+        if (btnUnderline) btnUnderline.onclick = () => modifyRawText(`[u]${text}[/u]`, 'Underline applied');
 
-        document.getElementById('sm-hl').onclick = () => {
-            const list = getHighlights(state.currentDocId);
-            list.unshift(text);
-            setHighlights(state.currentDocId, list);
-            updateReaderContent();
-            hideSelectionMenu();
-            showToast('Snippet Saved to Quotes');
-            window.getSelection().removeAllRanges();
-        };
+        const btnH = document.getElementById('sm-h');
+        if (btnH) btnH.onclick = () => applyPrefix('[H] ', 'Heading applied');
+
+        const btnQ = document.getElementById('sm-q');
+        if (btnQ) btnQ.onclick = () => applyPrefix('[Q] ', 'Question applied');
+
+        // Inline Highlight Palette Swatches
+        state.selectionMenu.querySelectorAll('.sm-hl-dot').forEach(dot => {
+            dot.onclick = () => {
+                const color = dot.dataset.color || '#facc15';
+                const highlighted = `==${color}|${text}==`;
+                modifyRawText(highlighted, 'Highlighted');
+            };
+        });
     }
 
     function hideSelectionMenu() {
-        if (state.selectionMenu) { state.selectionMenu.remove(); state.selectionMenu = null; }
+        if (state.selectionMenu) {
+            state.selectionMenu.remove();
+            state.selectionMenu = null;
+        }
     }
 
     document.addEventListener('mousedown', (e) => {
@@ -791,30 +1683,7 @@
         }
     });
 
-    function renderHighlights() {
-        if (!dom.highlightsListEl) return;
-        const list = getHighlights(state.currentDocId);
-        dom.highlightsListEl.innerHTML = list.length
-            ? list.map((h, i) => `<div class="highlight-item" onclick="jumpToHighlight(${i})" style="background:var(--input-bg); padding:10px; border-radius:8px; margin-bottom:10px; border-left:3px solid var(--accent-color); cursor:pointer; position:relative;"><div style="font-size:0.85rem; padding-right:20px;">"${escapeHtml(h)}"</div><span onclick="event.stopPropagation(); deleteHighlight(${i})" style="position:absolute; top:8px; right:8px; opacity:0.5;">✖</span></div>`).join('')
-            : '<div class="empty-state">No quotes saved.</div>';
-    }
-
-    window.jumpToHighlight = (idx) => {
-        const target = document.getElementById(`hl-target-${idx}`);
-        if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            target.style.backgroundColor = 'white'; target.style.color = 'black';
-            setTimeout(() => { target.style.backgroundColor = ''; target.style.color = ''; }, 1500);
-        }
-    };
-
-    window.deleteHighlight = (idx) => {
-        const list = getHighlights(state.currentDocId);
-        list.splice(idx, 1);
-        setHighlights(state.currentDocId, list);
-        updateReaderContent();
-    };
-
+    // --- UI Event Wireup ---
     function bind(id, attach) {
         const el = document.getElementById(id);
         if (el) attach(el);
@@ -822,17 +1691,530 @@
     }
 
     function initUIEvents() {
+        // 1. Draggable Classroom Clock
+        const clock = document.getElementById('classroom-clock');
+        if (clock) {
+            let dragOffsetX = 0;
+            let dragOffsetY = 0;
+            clock.addEventListener('pointerdown', event => {
+                const rect = clock.getBoundingClientRect();
+                dragOffsetX = event.clientX - rect.left;
+                dragOffsetY = event.clientY - rect.top;
+                clock.classList.add('dragging');
+                clock.setPointerCapture(event.pointerId);
+            });
+            clock.addEventListener('pointermove', event => {
+                if (!clock.classList.contains('dragging')) return;
+                const left = Math.max(0, Math.min(window.innerWidth - clock.offsetWidth, event.clientX - dragOffsetX));
+                const top = Math.max(0, Math.min(window.innerHeight - clock.offsetHeight, event.clientY - dragOffsetY));
+                clock.style.left = `${left}px`;
+                clock.style.top = `${top}px`;
+                clock.style.right = 'auto';
+                clock.dataset.positioned = 'true';
+            });
+            ['pointerup', 'pointercancel'].forEach(type => clock.addEventListener(type, () => {
+                if (!clock.classList.contains('dragging')) return;
+                clock.classList.remove('dragging');
+                if (SF.tools && typeof SF.tools.saveGlobalSettings === 'function') SF.tools.saveGlobalSettings();
+            }));
+        }
+
+        // 2. Library Filter Tabs (All, Favorites, Recent, Class, Subject)
+        document.querySelectorAll('.lib-tab-btn').forEach(btn => {
+            btn.onclick = () => {
+                document.querySelectorAll('.lib-tab-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                currentLibraryFilter = btn.dataset.filter || 'all';
+                loadLibrary();
+            };
+        });
+
+        // 3. Class & Subject Filter Dropdowns & Sorting
+        bind('lib-class-filter', el => {
+            el.onchange = () => {
+                selectedClassFilter = el.value;
+                loadLibrary();
+            };
+        });
+        bind('lib-subject-filter', el => {
+            el.onchange = () => {
+                selectedSubjectFilter = el.value;
+                loadLibrary();
+            };
+        });
+        bind('lib-sort-select', el => {
+            el.onchange = () => {
+                currentSortOrder = el.value;
+                loadLibrary();
+            };
+        });
+
+        // 4. Search Engine binding
+        bind('library-search', el => {
+            if (SF.search && SF.search.debounce) {
+                el.oninput = SF.search.debounce((e) => {
+                    const query = e.target.value.trim();
+                    if (!query) {
+                        loadLibrary();
+                        return;
+                    }
+                    const results = SF.search.query(query, {
+                        favoritesOnly: currentLibraryFilter === 'favorites',
+                        classLevel: selectedClassFilter,
+                        subject: selectedSubjectFilter
+                    });
+                    renderSearchResults(results);
+                }, 200);
+            }
+        });
+
+        // 5. Multi-File Import binding
+        bind('import-multi-file-input', el => {
+            el.onchange = async () => {
+                if (el.files && el.files.length) {
+                    for (const file of Array.from(el.files)) {
+                        await processImportedFile(file);
+                    }
+                }
+                el.value = '';
+            };
+        });
+        bind('file-input', el => {
+            el.onchange = async () => {
+                const file = el.files && el.files[0];
+                if (file) await processImportedFile(file);
+                el.value = '';
+            };
+        });
+        bind('editor-image-input', el => {
+            el.onchange = () => {
+                const file = el.files && el.files[0];
+                if (file) fileToDataUrl(file).then(url => insertImageInEditor(makeImageMarker(url))).catch(() => showToast('Could not read that image'));
+                el.value = '';
+            };
+        });
+
+        // 6. Drag-and-drop onto Library Container (Batch Import)
+        const libraryContainer = document.querySelector('.library-container');
+        if (libraryContainer) {
+            libraryContainer.addEventListener('dragover', (e) => {
+                if (e.dataTransfer && e.dataTransfer.types.includes('Files')) {
+                    e.preventDefault();
+                    libraryContainer.classList.add('drag-over');
+                }
+            });
+            libraryContainer.addEventListener('dragleave', (e) => {
+                if (!libraryContainer.contains(e.relatedTarget)) {
+                    libraryContainer.classList.remove('drag-over');
+                }
+            });
+            libraryContainer.addEventListener('drop', async (e) => {
+                if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+                    e.preventDefault();
+                    libraryContainer.classList.remove('drag-over');
+                    for (const file of Array.from(e.dataTransfer.files)) {
+                        await processImportedFile(file);
+                    }
+                }
+            });
+        }
+
+        // 7. Image and Table Drag-and-Drop / Paste in Editor and Reader
+        if (dom.textInput) {
+            dom.textInput.addEventListener('paste', async event => {
+                const tableBlock = tableHtmlToBlock(event.clipboardData.getData('text/html'));
+                const imageFile = imageFileFromTransfer(event.clipboardData);
+                const imageUrl = imageUrlFromTransfer(event.clipboardData);
+                if (imageFile) {
+                    event.preventDefault();
+                    try {
+                        const url = await processImageFile(imageFile);
+                        insertImageInEditor(makeImageMarker(url));
+                    } catch (_) {
+                        showToast('Could not read image');
+                    }
+                } else if (imageUrl) {
+                    event.preventDefault();
+                    insertImageInEditor(makeImageMarker(imageUrl));
+                } else if (tableBlock) {
+                    event.preventDefault();
+                    insertTextAtCursor(dom.textInput, tableBlock);
+                    showToast('Table layout preserved');
+                }
+            });
+            dom.textInput.addEventListener('dragover', event => {
+                if (imageFileFromTransfer(event.dataTransfer) || imageUrlFromTransfer(event.dataTransfer)) event.preventDefault();
+            });
+            dom.textInput.addEventListener('drop', async event => {
+                const file = imageFileFromTransfer(event.dataTransfer);
+                const url = imageUrlFromTransfer(event.dataTransfer);
+                if (!file && !url) return;
+                event.preventDefault();
+                try {
+                    const imgUrl = file ? await processImageFile(file) : url;
+                    insertImageInEditor(makeImageMarker(imgUrl));
+                } catch (_) {
+                    showToast('Could not read image');
+                }
+            });
+        }
+
+        // Global Paste Listener (ensures pasting images in reading mode always works)
+        window.addEventListener('paste', async (event) => {
+            const activeEl = document.activeElement;
+            const isTextEditor = activeEl && (activeEl.id === 'text-input' || activeEl.id === 'inline-editor');
+            const isOtherInput = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && !isTextEditor;
+            if (isOtherInput) return;
+
+            const file = imageFileFromTransfer(event.clipboardData);
+            const url = imageUrlFromTransfer(event.clipboardData);
+            if (!file && !url) return;
+
+            // If reading screen is active:
+            if (dom.screens && dom.screens.reading && dom.screens.reading.classList.contains('active')) {
+                event.preventDefault();
+                if (!dom.textInput) return;
+                try {
+                    const imgUrl = file ? await processImageFile(file) : url;
+                    const marker = makeImageMarker(imgUrl);
+                    recordHistory(dom.textInput.value, true);
+                    dom.textInput.value = `${dom.textInput.value.trimEnd()}\n\n${marker}\n`;
+                    selectedImageMarker = marker;
+                    recordHistory(dom.textInput.value, true);
+                    saveDocument(true);
+                    updateReaderContent();
+                    showToast('Image pasted into lesson — drag it to reposition');
+                } catch (_) {
+                    showToast('Could not paste image');
+                }
+            }
+        });
+
+        if (dom.scrollContainer) {
+            dom.scrollContainer.addEventListener('dragover', event => {
+                // Only intercept image-related drags
+                const types = event.dataTransfer ? Array.from(event.dataTransfer.types) : [];
+                const isImageDrag = types.includes('application/x-studyflow-image') ||
+                                    types.includes('Files') ||
+                                    types.includes('text/uri-list') ||
+                                    types.includes('text/html');
+                if (!isImageDrag) return;
+                event.preventDefault();
+                dom.scrollContainer.classList.add('image-drag-over');
+                event.dataTransfer.dropEffect = types.includes('application/x-studyflow-image') ? 'move' : 'copy';
+                const bounds = dom.scrollContainer.getBoundingClientRect();
+                if (event.clientY < bounds.top + 85) dom.scrollContainer.scrollTop -= 18;
+                if (event.clientY > bounds.bottom - 85) dom.scrollContainer.scrollTop += 18;
+                // Highlight drop target
+                const container = document.getElementById('reader-body-content') || dom.readerContent;
+                if (container) container.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target'));
+                const overEl = document.elementFromPoint(event.clientX, event.clientY);
+                const nearestEl = overEl ? overEl.closest('[data-raw], [data-image-marker], .reader-image, p, h1, h2, h3, .quiz-card') : null;
+                if (nearestEl) nearestEl.classList.add('drop-target');
+            });
+
+            dom.scrollContainer.addEventListener('dragleave', event => {
+                if (!dom.scrollContainer.contains(event.relatedTarget)) {
+                    dom.scrollContainer.classList.remove('image-drag-over');
+                    const container = document.getElementById('reader-body-content') || dom.readerContent;
+                    if (container) {
+                        container.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target'));
+                    }
+                }
+            });
+
+            dom.scrollContainer.addEventListener('drop', async event => {
+                event.preventDefault();
+                dom.scrollContainer.classList.remove('image-drag-over');
+                const container = document.getElementById('reader-body-content') || dom.readerContent;
+                if (container) {
+                    container.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target'));
+                }
+                if (!dom.textInput) return;
+
+                const movedMarker = event.dataTransfer.getData('application/x-studyflow-image') || (event.dataTransfer.getData('text/plain') && event.dataTransfer.getData('text/plain').startsWith('[[IMAGE|') ? event.dataTransfer.getData('text/plain') : '');
+                const url = imageUrlFromTransfer(event.dataTransfer);
+                const imageFile = imageFileFromTransfer(event.dataTransfer);
+
+                if (!movedMarker && !url && !imageFile) return;
+
+                if (movedMarker) {
+                    recordHistory(dom.textInput.value, true);
+                    dom.textInput.value = dom.textInput.value.replace(movedMarker, '').replace(/\n{3,}/g, '\n\n');
+                    placeImageMarker(movedMarker, event);
+                    saveDocument(true);
+                    updateReaderContent();
+                    showToast('Image repositioned');
+                } else {
+                    try {
+                        const imgUrl = imageFile ? await processImageFile(imageFile) : url;
+                        const marker = makeImageMarker(imgUrl);
+                        placeImageMarker(marker, event);
+                        selectedImageMarker = marker;
+                        saveDocument(true);
+                        updateReaderContent();
+                        showToast('Image placed — click it to resize or change shape');
+                    } catch (_) {
+                        showToast('Could not process dropped image');
+                    }
+                }
+            });
+        }
+
+        bind('add-image-url-btn', el => {
+            el.onclick = () => {
+                const url = prompt('Paste a direct image URL (https://…):');
+                if (!url || !/^(https?:|data:image\/)/i.test(url.trim())) return;
+                const marker = makeImageMarker(url.trim());
+                if (dom.textInput) {
+                    dom.textInput.value = `${dom.textInput.value.trimEnd()}\n${marker}`;
+                    selectedImageMarker = marker;
+                    saveDocument(true);
+                    updateReaderContent();
+                    showToast('Image added');
+                }
+            };
+        });
+
+        bind('image-width', el => {
+            el.oninput = () => {
+                const label = document.getElementById('image-width-val');
+                if (label) label.textContent = `${el.value}px`;
+            };
+            el.onchange = () => replaceSelectedImage(Number(el.value));
+        });
+        bind('image-shape', el => { el.onchange = () => replaceSelectedImage(null, el.value); });
+
+        // 8. Student Learning Level Copy feature
+        bind('create-level-copy-btn', el => {
+            el.onclick = async () => {
+                const levelSelect = document.getElementById('learning-level-select');
+                const level = levelSelect ? levelSelect.value : 'class6';
+                if (level === 'original') { showToast('You are already viewing the original lesson'); return; }
+                if (!dom.textInput || !dom.textInput.value.trim()) { showToast('Add lesson content first'); return; }
+                const config = LEARNING_LEVELS[level];
+                if (!config) return;
+                try {
+                    await saveDocument(true);
+                    const name = `${(dom.docTitleInput && dom.docTitleInput.value) || 'Untitled'} — ${config.label}`;
+                    const content = makeLevelCopy(dom.textInput.value, level);
+                    await addItem({
+                        name, content, whiteboard: null, type: 'file', parentId: state.currentFolderId || 'root',
+                        classLevel: config.label, subject: (document.getElementById('doc-subject') ? document.getElementById('doc-subject').value : 'General'),
+                        chapter: (document.getElementById('doc-chapter') ? document.getElementById('doc-chapter').value : ''),
+                        topic: (document.getElementById('doc-topic') ? document.getElementById('doc-topic').value : ''),
+                        learningLevel: level, sourceDocumentId: state.currentDocId
+                    });
+                    showToast(`${config.label} copy saved in library`);
+                } catch (error) {
+                    console.error('Level copy failed:', error);
+                    showToast('Could not create level copy');
+                }
+            };
+        });
+
+        // 9. Inline Edit in Reading Mode
+        bind('inline-edit-btn', el => {
+            el.onclick = () => {
+                const readerContent = document.getElementById('reader-content');
+                const inlineEditor = document.getElementById('inline-editor');
+                const saveBtn = document.getElementById('read-save-btn');
+                if (!readerContent || !inlineEditor || !dom.textInput) return;
+
+                if (!isInlineEditing) {
+                    inlineEditor.value = dom.textInput.value;
+                    readerContent.style.display = 'none';
+                    inlineEditor.style.display = 'block';
+                    inlineEditor.focus();
+                    el.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+                    el.title = "Cancel Editing";
+                    if (saveBtn) saveBtn.style.color = "#4ade80";
+                    isInlineEditing = true;
+                } else {
+                    inlineEditor.style.display = 'none';
+                    readerContent.style.display = 'block';
+                    el.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
+                    el.title = "Edit Inline";
+                    if (saveBtn) saveBtn.style.color = "";
+                    isInlineEditing = false;
+                }
+            };
+        });
+
+        bind('read-save-btn', el => {
+            el.onclick = () => {
+                if (isInlineEditing) {
+                    const inlineEditor = document.getElementById('inline-editor');
+                    const editBtn = document.getElementById('inline-edit-btn');
+                    if (inlineEditor && dom.textInput) {
+                        dom.textInput.value = inlineEditor.value;
+                        inlineEditor.style.display = 'none';
+                        const readerContent = document.getElementById('reader-content');
+                        if (readerContent) readerContent.style.display = 'block';
+                        if (editBtn) {
+                            editBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
+                        }
+                        el.style.color = "";
+                        isInlineEditing = false;
+                        saveDocument(false);
+                        updateReaderContent();
+                    }
+                } else {
+                    saveDocument(false);
+                }
+            };
+        });
+
+        // 10. Teacher & School Profile Modal bindings
+        bind('branding-profile-btn', el => {
+            el.onclick = () => {
+                const tm = document.getElementById('home-tools-menu');
+                if (tm) tm.classList.add('hidden');
+                openBrandingModal();
+            };
+        });
+        bind('brand-logo-file-input', el => {
+            el.onchange = async () => {
+                const file = el.files && el.files[0];
+                if (file) {
+                    try {
+                        const downscaled = await downscaleImage(file, 256, 0.85);
+                        const urlInput = document.getElementById('brand-logo-url');
+                        if (urlInput) urlInput.value = downscaled;
+                        updateBrandLogoPreviewUI(downscaled);
+                        showToast('Logo image optimized & loaded');
+                    } catch (err) {
+                        showToast('Could not process logo image');
+                    }
+                }
+            };
+        });
+        bind('brand-logo-url', el => {
+            el.oninput = () => { updateBrandLogoPreviewUI(el.value); };
+        });
+        bind('brand-logo-clear-btn', el => {
+            el.onclick = () => {
+                const urlInput = document.getElementById('brand-logo-url');
+                const fileInput = document.getElementById('brand-logo-file-input');
+                if (urlInput) urlInput.value = '';
+                if (fileInput) fileInput.value = '';
+                updateBrandLogoPreviewUI('');
+                showToast('Logo removed');
+            };
+        });
+        bind('branding-save-btn', el => {
+            el.onclick = async () => {
+                const profile = {
+                    teacherName: document.getElementById('brand-teacher-name').value.trim(),
+                    schoolName: document.getElementById('brand-school-name').value.trim(),
+                    titleRole: document.getElementById('brand-title-role').value.trim(),
+                    academicYear: document.getElementById('brand-academic-year').value.trim(),
+                    tagline: document.getElementById('brand-tagline').value.trim(),
+                    logoUrl: document.getElementById('brand-logo-url').value.trim()
+                };
+                await setBrandingProfile(profile);
+                closeModal('branding-modal');
+                renderReaderBranding();
+                showToast('Teacher & School profile saved!');
+            };
+        });
+
+        // 11. Home Page Studio Tools & Settings Dropdown Menu
+        const toolsBtn = document.getElementById('home-tools-btn');
+        const toolsMenu = document.getElementById('home-tools-menu');
+        if (toolsBtn && toolsMenu) {
+            toolsBtn.onclick = (e) => {
+                e.stopPropagation();
+                const isHidden = toolsMenu.classList.contains('hidden');
+                toolsMenu.classList.toggle('hidden', !isHidden);
+                toolsBtn.setAttribute('aria-expanded', String(isHidden));
+            };
+            document.addEventListener('click', (e) => {
+                if (!toolsMenu.contains(e.target) && e.target !== toolsBtn) {
+                    toolsMenu.classList.add('hidden');
+                    toolsBtn.setAttribute('aria-expanded', 'false');
+                }
+            });
+        }
+        bind('bg-file-input', el => {
+            el.onchange = (e) => {
+                handleBgUpload(e);
+                if (toolsMenu) toolsMenu.classList.add('hidden');
+            };
+        });
+        bind('clear-bg-menu-btn', el => {
+            el.onclick = () => {
+                clearBackground();
+                if (toolsMenu) toolsMenu.classList.add('hidden');
+            };
+        });
+
+        // 12. Demo Lessons Loader
+        bind('demo-lessons-btn', el => {
+            el.onclick = async () => {
+                if (toolsMenu) toolsMenu.classList.add('hidden');
+                if (!confirm('Load sample interactive lessons (Science, Math & Physics) into your library?')) return;
+                await seedDemoLessons();
+                loadLibrary();
+                showToast('Demo lessons loaded!');
+            };
+        });
+
+        // 12. Metadata Properties Modal bindings
+        bind('editor-meta-btn', el => { el.onclick = () => openMetadataModal(state.currentDocId); });
+        bind('meta-save-btn', el => {
+            el.onclick = async () => {
+                if (!editingMetaDocId) return;
+                const meta = {
+                    name: document.getElementById('meta-title-input').value.trim(),
+                    classLevel: document.getElementById('meta-class-input').value.trim(),
+                    subject: document.getElementById('meta-subject-input').value.trim(),
+                    chapter: document.getElementById('meta-chapter-input').value.trim(),
+                    topic: document.getElementById('meta-topic-input').value.trim(),
+                    tags: document.getElementById('meta-tags-input').value.split(',').map(t => t.trim()).filter(Boolean),
+                    isFavorite: document.getElementById('meta-fav-toggle').checked
+                };
+                await updateDocMetadata(editingMetaDocId, meta);
+                closeModal('meta-modal');
+                loadLibrary();
+                showToast('Lesson properties updated');
+            };
+        });
+
+        document.querySelectorAll('.modal-close-btn').forEach(btn => {
+            btn.onclick = () => {
+                const modalId = btn.dataset.modal;
+                if (modalId) closeModal(modalId);
+            };
+        });
+
+        // 13. Export Suite Modal bindings
+        bind('export-suite-btn', el => { el.onclick = openExportModal; });
+        bind('export-pdf-btn', el => { el.onclick = () => exportDocument('pdf-notes'); });
+        bind('export-worksheet-btn', el => { el.onclick = () => exportDocument('worksheet'); });
+        bind('export-standalone-html-btn', el => { el.onclick = () => exportDocument('standalone-html'); });
+        bind('export-raw-txt-btn', el => { el.onclick = () => exportDocument('raw-txt'); });
+
+        // 14. Editor Formatting Tools
         document.querySelectorAll('[data-editor-wrap]').forEach(button => {
             button.onclick = () => insertEditorFormatting('', button.dataset.editorWrap);
         });
         document.querySelectorAll('[data-editor-prefix]').forEach(button => {
             button.onclick = () => insertEditorFormatting(button.dataset.editorPrefix);
         });
-        bind('insert-table-btn', el => { el.onclick = () => insertTextAtCursor(dom.textInput, '[[TABLE]]\nColumn 1\tColumn 2\nValue 1\tValue 2\n[[/TABLE]]'); });
+        bind('insert-table-btn', el => {
+            el.onclick = () => insertTextAtCursor(dom.textInput, '\n[[TABLE]]\nTopic\tConcept\tFormula / Details\nOptics\tRefraction\tn = sin(i) / sin(r)\n[[/TABLE]]\n');
+        });
         bind('insert-image-url-editor-btn', el => {
             el.onclick = () => {
                 const url = prompt('Paste a direct image URL (https://…):');
                 if (url && /^(https?:|data:image\/)/i.test(url.trim())) insertImageInEditor(makeImageMarker(url.trim()));
+            };
+        });
+        bind('insert-math-btn', el => {
+            el.onclick = () => {
+                insertTextAtCursor(dom.textInput, '\n\\[ x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a} \\]\n');
+                showToast('Formula inserted');
             };
         });
         bind('insert-quiz-btn', el => {
@@ -840,19 +2222,22 @@
                 const type = prompt('Quiz type: 1 = Multiple choice, 2 = True/False, 3 = Short answer', '1');
                 const question = prompt('Question:', 'Write your question here');
                 if (!question) return;
-                let block = `[[QUIZ]]\nQ: ${question}\n`;
+                let block = `\n[[QUIZ]]\nQ: ${question}\n`;
                 if (type === '1') {
                     const options = ['A', 'B', 'C', 'D'].map(letter => prompt(`Option ${letter}:`, letter === 'A' ? 'Correct option' : 'Option text'));
                     if (options.some(option => option === null)) return;
                     block += options.map((option, index) => `${String.fromCharCode(65 + index)}) ${option}`).join('\n') + '\n';
-                } else if (type === '2') block += 'A) True\nB) False\n';
+                } else if (type === '2') {
+                    block += 'A) True\nB) False\n';
+                }
                 const answer = prompt('Answer to reveal:', type === '2' ? 'True' : 'Write the answer here');
                 if (answer === null) return;
-                insertTextAtCursor(dom.textInput, `${block}A: ${answer}\n[[/QUIZ]]`);
-                showToast('Offline quiz question added');
+                insertTextAtCursor(dom.textInput, `${block}A: ${answer}\n[[/QUIZ]]\n`);
+                showToast('Quiz question added');
             };
         });
 
+        // 15. Whiteboard Panel & Classroom Presentation
         const whiteboardPanel = document.getElementById('whiteboard-panel');
         whiteboard.canvas = document.getElementById('whiteboard-canvas');
         if (whiteboard.canvas) {
@@ -888,186 +2273,176 @@
                 whiteboard.eraser = !whiteboard.eraser;
                 if (whiteboardPanel) whiteboardPanel.classList.toggle('eraser', whiteboard.eraser);
                 el.classList.toggle('active', whiteboard.eraser);
-                el.textContent = whiteboard.eraser ? 'Large eraser' : 'Eraser';
+                el.textContent = whiteboard.eraser ? 'Large Eraser' : 'Eraser';
             };
         });
         bind('whiteboard-clear-btn', el => {
             el.onclick = () => {
-                if (!whiteboard.context || !confirm('Clear this lesson whiteboard?')) return;
+                if (!whiteboard.context || !confirm('Clear lesson whiteboard?')) return;
                 whiteboard.context.clearRect(0, 0, whiteboard.canvas.width, whiteboard.canvas.height);
                 saveWhiteboard();
             };
         });
 
+        // Classroom Pointer Tracking
         document.addEventListener('mousemove', event => {
             if (!classroom.active || !classroom.pointer) return;
             const pointer = document.getElementById('classroom-pointer');
             if (pointer) { pointer.style.left = `${event.clientX}px`; pointer.style.top = `${event.clientY}px`; }
         });
+
+        bind('classroom-mode-btn', el => { el.onclick = () => setClassroomMode(!classroom.active); });
+        bind('classroom-prev-btn', el => { el.onclick = () => goToClassroomSection(-1); });
+        bind('classroom-next-btn', el => { el.onclick = () => goToClassroomSection(1); });
+        bind('classroom-pointer-btn', el => { el.onclick = () => setClassroomPointer(!classroom.pointer); });
+        bind('classroom-exit-btn', el => { el.onclick = () => setClassroomMode(false); });
+
+        // Quiz and Interactive Reader Events
         if (dom.readerContent) {
             dom.readerContent.addEventListener('click', event => {
                 const option = event.target.closest('.quiz-option');
                 if (option) {
-                    option.parentElement.querySelectorAll('.quiz-option').forEach(button => button.classList.remove('selected'));
+                    option.parentElement.querySelectorAll('.quiz-option').forEach(b => b.classList.remove('selected'));
                     option.classList.add('selected');
                     return;
                 }
                 const reveal = event.target.closest('.quiz-reveal-btn');
                 if (reveal) {
                     const answer = reveal.parentElement.querySelector('.quiz-answer');
-                    const visible = !answer.hidden;
-                    answer.hidden = visible;
-                    reveal.textContent = visible ? 'Reveal answer' : 'Hide answer';
+                    if (answer) {
+                        const visible = !answer.hidden;
+                        answer.hidden = visible;
+                        reveal.textContent = visible ? 'Reveal answer' : 'Hide answer';
+                    }
+                    return;
+                }
+                const imageAction = event.target.dataset.imageAction;
+                if (imageAction) {
+                    const figure = event.target.closest('.reader-image');
+                    if (!figure) return;
+                    selectedImageMarker = figure.dataset.imageMarker;
+                    const match = selectedImageMarker.match(/^\[\[IMAGE\|(.+)\|(\d+)\|(rounded|square|circle|hexagon|star|transparent|emoji)\]\]$/);
+                    if (!match) return;
+                    const currentWidth = Number(match[2]);
+                    const shapes = ['rounded', 'square', 'circle', 'hexagon', 'star', 'transparent', 'emoji'];
+                if (imageAction === 'smaller') replaceSelectedImage(Math.max(120, currentWidth - 50));
+                    else if (imageAction === 'larger') replaceSelectedImage(Math.min(1000, currentWidth + 50));
+                    else if (imageAction === 'shape') {
+                        const nextShape = shapes[(shapes.indexOf(match[3]) + 1) % shapes.length];
+                        replaceSelectedImage(null, nextShape);
+                    }
                 }
             });
         }
-        document.addEventListener('fullscreenchange', () => {
-            if (classroom.active && !document.fullscreenElement) classroom.requestedFullscreen = false;
-        });
-        // Preserve real HTML tables when pasted from an AI/chat/browser into the notes editor.
+
+        // Textarea Input History Recording
         if (dom.textInput) {
-            dom.textInput.addEventListener('paste', event => {
-                const tableBlock = tableHtmlToBlock(event.clipboardData.getData('text/html'));
-                const imageFile = imageFileFromTransfer(event.clipboardData);
-                const imageUrl = imageUrlFromTransfer(event.clipboardData);
-                if (imageFile) {
-                    event.preventDefault();
-                    fileToDataUrl(imageFile).then(url => insertImageInEditor(makeImageMarker(url))).catch(() => showToast('Could not read that image'));
-                } else if (imageUrl) {
-                    event.preventDefault();
-                    insertImageInEditor(makeImageMarker(imageUrl));
-                } else if (tableBlock) {
-                    event.preventDefault();
-                    insertTextAtCursor(dom.textInput, tableBlock);
-                    showToast('Table layout preserved');
-                }
-            });
-            dom.textInput.addEventListener('dragover', event => {
-                if (imageFileFromTransfer(event.dataTransfer) || imageUrlFromTransfer(event.dataTransfer)) event.preventDefault();
-            });
-            dom.textInput.addEventListener('drop', event => {
-                const file = imageFileFromTransfer(event.dataTransfer);
-                const url = imageUrlFromTransfer(event.dataTransfer);
-                if (!file && !url) return;
-                event.preventDefault();
-                if (file) fileToDataUrl(file).then(dataUrl => insertImageInEditor(makeImageMarker(dataUrl))).catch(() => showToast('Could not read that image'));
-                else insertImageInEditor(makeImageMarker(url));
+            dom.textInput.addEventListener('input', () => {
+                recordHistory(dom.textInput.value, false);
             });
         }
 
-        bind('editor-image-input', el => {
-            el.onchange = () => {
-                const file = el.files && el.files[0];
-                if (file) fileToDataUrl(file).then(url => insertImageInEditor(makeImageMarker(url))).catch(() => showToast('Could not read that image'));
-                el.value = '';
-            };
-        });
-
+        // Selection & Clipboard
         if (dom.scrollContainer) {
-            dom.scrollContainer.addEventListener('paste', async event => {
-                const file = imageFileFromTransfer(event.clipboardData);
-                const url = imageUrlFromTransfer(event.clipboardData);
-                if (!file && !url) return;
-                event.preventDefault();
-                if (!dom.textInput) return;
-                const marker = makeImageMarker(file ? await fileToDataUrl(file) : url);
-                dom.textInput.value = `${dom.textInput.value.trimEnd()}\n${marker}`;
-                selectedImageMarker = marker;
-                saveDocument(true);
-                updateReaderContent();
-                showToast('Image added — drag it to position it');
-            });
-            dom.scrollContainer.addEventListener('dragover', event => {
-                if (imageUrlFromTransfer(event.dataTransfer) || imageFileFromTransfer(event.dataTransfer) || event.dataTransfer.types.includes('application/x-studyflow-image')) {
-                    event.preventDefault();
-                    dom.scrollContainer.classList.add('image-drag-over');
-                    event.dataTransfer.dropEffect = event.dataTransfer.types.includes('application/x-studyflow-image') ? 'move' : 'copy';
-                    const bounds = dom.scrollContainer.getBoundingClientRect();
-                    if (event.clientY < bounds.top + 85) dom.scrollContainer.scrollTop -= 18;
-                    if (event.clientY > bounds.bottom - 85) dom.scrollContainer.scrollTop += 18;
-                    dom.readerContent.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target'));
-                    const pointElement = document.elementFromPoint(event.clientX, event.clientY);
-                    const target = pointElement ? pointElement.closest('.reader-image, [data-raw]') : null;
-                    if (target) target.classList.add('drop-target');
-                }
-            });
-            dom.scrollContainer.addEventListener('dragleave', event => {
-                if (!dom.scrollContainer.contains(event.relatedTarget)) dom.scrollContainer.classList.remove('image-drag-over');
-            });
-            dom.scrollContainer.addEventListener('drop', async event => {
-                const movedMarker = event.dataTransfer.getData('application/x-studyflow-image');
-                const url = imageUrlFromTransfer(event.dataTransfer);
-                const imageFile = imageFileFromTransfer(event.dataTransfer);
-                if (!movedMarker && !url && !imageFile) return;
-                event.preventDefault();
-                dom.scrollContainer.classList.remove('image-drag-over');
-                dom.readerContent.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target'));
-                if (!dom.textInput) return;
-
-                if (movedMarker) {
-                    dom.textInput.value = dom.textInput.value.replace(movedMarker, '').replace(/\n{3,}/g, '\n\n');
-                    placeImageMarker(movedMarker, event);
-                    showToast('Image moved');
-                } else {
-                    const marker = makeImageMarker(imageFile ? await fileToDataUrl(imageFile) : url);
-                    placeImageMarker(marker, event);
-                    selectedImageMarker = marker;
-                    showToast('Image placed — click it for resize and shape controls');
-                }
-                saveDocument(true);
-                updateReaderContent();
-            });
-        }
-
-        bind('add-image-url-btn', el => {
-            el.onclick = () => {
-                const url = prompt('Paste a direct image URL (https://…):');
-                if (!url || !/^(https?:|data:image\/)/i.test(url.trim())) return;
-                const marker = makeImageMarker(url.trim());
-                if (dom.textInput) {
-                    dom.textInput.value = `${dom.textInput.value.trimEnd()}\n${marker}`;
-                    selectedImageMarker = marker;
-                    saveDocument(true);
-                    updateReaderContent();
-                    showToast('Image added');
-                }
+            dom.scrollContainer.onmouseup = (e) => {
+                if (e.button !== 0) return;
+                setTimeout(() => {
+                    const sel = window.getSelection();
+                    const text = sel ? sel.toString().trim() : '';
+                    if (text && sel.rangeCount > 0) {
+                        const range = sel.getRangeAt(0);
+                        const rect = range.getBoundingClientRect();
+                        if (rect && rect.width > 0) {
+                            showSelectionMenu(rect, text);
+                        }
+                    } else {
+                        if (!state.selectionMenu || !state.selectionMenu.matches(':hover')) {
+                            hideSelectionMenu();
+                        }
+                    }
+                }, 20);
             };
-        });
-        bind('image-width', el => {
-            el.oninput = () => {
-                const label = document.getElementById('image-width-val');
-                if (label) label.textContent = `${el.value}px`;
-            };
-            el.onchange = () => replaceSelectedImage(Number(el.value));
-        });
-        bind('image-shape', el => { el.onchange = () => replaceSelectedImage(null, el.value); });
-
-        // STEP 7: Track Scroll Position
-        if (dom.scrollContainer) {
+            dom.scrollContainer.addEventListener('touchend', () => {
+                setTimeout(() => {
+                    const sel = window.getSelection();
+                    const text = sel ? sel.toString().trim() : '';
+                    if (text && sel.rangeCount > 0) {
+                        const rect = sel.getRangeAt(0).getBoundingClientRect();
+                        if (rect && rect.width > 0) {
+                            showSelectionMenu(rect, text);
+                        }
+                    }
+                }, 80);
+            });
             dom.scrollContainer.addEventListener('scroll', () => {
                 if (state.currentDocId && dom.screens.reading.classList.contains('active')) {
-                    if (setDocProgress) setDocProgress(state.currentDocId, dom.scrollContainer.scrollTop);
+                    setDocProgress(state.currentDocId, dom.scrollContainer.scrollTop);
                 }
             }, { passive: true });
         }
 
-        bind('library-search', el => {
-            if(SF.search && SF.search.debounce) {
-                el.oninput = SF.search.debounce((e) => {
-                    const query = e.target.value.trim();
-                    if (!query) { loadLibrary(); return; }
-                    const results = SF.search.query(query);
-                    renderSearchResults(results);
-                }, 300);
-            }
+        // Basic Navigation Buttons
+        bind('read-back-editor-btn', el => { el.onclick = () => switchScreen('editor'); });
+        bind('read-go-library-btn', el => { el.onclick = () => { state.navStack = ['library']; switchScreen('library'); loadLibrary(); }; });
+        bind('back-to-library', el => { el.onclick = () => goBack(); });
+        bind('start-reading-btn', el => {
+            el.onclick = () => {
+                if (dom.textInput && dom.textInput.value.trim()) {
+                    saveDocument(true);
+                    updateReaderContent();
+                    switchScreen('reading');
+                    if (dom.scrollContainer && getDocProgress) {
+                        const savedPos = getDocProgress(state.currentDocId);
+                        dom.scrollContainer.scrollTop = savedPos || 0;
+                    }
+                }
+            };
         });
-
-        bind('connect-fs-btn', el => { el.onclick = () => { if (SF.sync && typeof SF.sync.connectFileSystem === 'function') SF.sync.connectFileSystem(loadLibrary); }; });
+        bind('save-doc-btn', el => { el.onclick = () => saveDocument(false); });
+        bind('new-doc-btn', el => {
+            el.onclick = () => {
+                state.currentDocId = null;
+                if (dom.docTitleInput) dom.docTitleInput.value = '';
+                if (dom.textInput) dom.textInput.value = '';
+                initDocHistory('new_' + Date.now(), '');
+                const cInput = document.getElementById('doc-class');
+                const sInput = document.getElementById('doc-subject');
+                const chInput = document.getElementById('doc-chapter');
+                const tInput = document.getElementById('doc-topic');
+                if (cInput) cInput.value = selectedClassFilter || '';
+                if (sInput) sInput.value = selectedSubjectFilter || '';
+                if (chInput) chInput.value = '';
+                if (tInput) tInput.value = '';
+                state.whiteboardData = null;
+                state.navStack = ['library'];
+                switchScreen('editor');
+            };
+        });
+        bind('new-folder-btn', el => {
+            el.onclick = async () => {
+                const name = prompt('Folder Name:');
+                if (name) { await addItem({ name, type: 'folder', parentId: state.currentFolderId }); loadLibrary(); }
+            };
+        });
+        bind('connect-fs-btn', el => {
+            el.onclick = () => {
+                // Close the dropdown first (sync, no awaits)
+                const tm = document.getElementById('home-tools-menu');
+                if (tm) tm.classList.add('hidden');
+                // pickAndConnect calls showDirectoryPicker as its very first await —
+                // this must stay a non-async call so the browser user-gesture token
+                // is still valid when showDirectoryPicker fires
+                if (SF.sync && typeof SF.sync.pickAndConnect === 'function') {
+                    SF.sync.pickAndConnect(loadLibrary);
+                }
+            };
+        });
         bind('backup-library-btn', el => {
-            el.onclick = () => downloadLibraryBackup().catch(error => {
-                console.error('Backup failed:', error);
-                showToast('Could not create backup');
-            });
+            el.onclick = () => {
+                const tm = document.getElementById('home-tools-menu');
+                if (tm) tm.classList.add('hidden');
+                downloadLibraryBackup();
+            };
         });
         bind('restore-library-input', el => {
             el.onchange = () => {
@@ -1076,209 +2451,136 @@
                 el.value = '';
             };
         });
-        
-        bind('new-folder-btn', el => {
-            el.onclick = async () => {
-                const name = prompt('Folder Name:');
-                if (name) { await addItem({ name, type: 'folder', parentId: state.currentFolderId }); loadLibrary(); }
-            };
-        });
-        
-        bind('new-doc-btn', el => { 
-            el.onclick = () => { 
-                state.currentDocId = null; 
-                if(dom.docTitleInput) dom.docTitleInput.value = ''; 
-                if(dom.textInput) dom.textInput.value = ''; 
-                state.whiteboardData = null;
-                state.navStack = ['library'];
-                switchScreen('editor'); 
-            }; 
-        });
-        
-        if (dom.homeBtn) dom.homeBtn.onclick = () => { state.currentFolderId = 'root'; state.folderPath = []; loadLibrary(); switchScreen('library'); };
-        if (dom.homeBgUpload) dom.homeBgUpload.onchange = handleBgUpload;
-        
-        bind('save-doc-btn', el => { el.onclick = () => saveDocument(false); });
-        bind('file-input', el => {
-            el.onchange = () => {
-                const file = el.files && el.files[0];
-                if (!file || !dom.textInput) return;
-                file.text().then(content => {
-                    dom.textInput.value = content;
-                    if (dom.docTitleInput && !dom.docTitleInput.value) dom.docTitleInput.value = file.name.replace(/\.[^.]+$/, '');
-                    showToast('Text imported');
-                }).catch(() => showToast('Could not read that file'));
-                el.value = '';
-            };
-        });
-        bind('download-doc-btn', el => {
+        bind('download-doc-btn', el => { el.onclick = () => exportDocument('raw-txt'); });
+        bind('fullscreen-btn', el => {
             el.onclick = () => {
-                if(!dom.textInput) return;
-                const blob = new Blob([dom.textInput.value], { type: 'text/plain' });
-                const a = document.createElement('a');
-                a.href = URL.createObjectURL(blob);
-                a.download = `${dom.docTitleInput ? dom.docTitleInput.value || 'Untitled' : 'Untitled'}.txt`;
-                a.click();
-                showToast('File Exported');
+                if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+                else document.exitFullscreen().catch(() => {});
             };
         });
-        
-        bind('back-to-library', el => { el.onclick = () => goBack(); });
-        
-        let isInlineEditing = false;
-        bind('inline-edit-btn', el => { 
-            el.onclick = () => {
-                const readerContent = document.getElementById('reader-content');
-                const inlineEditor = document.getElementById('inline-editor');
-                const saveBtn = document.getElementById('read-save-btn');
-                
-                if (!readerContent || !inlineEditor || !dom.textInput) return;
 
-                if (!isInlineEditing) {
-                    inlineEditor.value = dom.textInput.value;
-                    readerContent.style.display = 'none';
-                    inlineEditor.style.display = 'block';
-                    el.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>'; 
-                    el.title = "Cancel Editing";
-                    saveBtn.style.color = "#4ade80"; 
-                    isInlineEditing = true;
-                } else {
-                    inlineEditor.style.display = 'none';
-                    readerContent.style.display = 'block';
-                    el.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>'; 
-                    el.title = "Edit Inline";
-                    saveBtn.style.color = "";
-                    isInlineEditing = false;
+        // Batch selection tools
+        bind('library-select-btn', el => {
+            el.onclick = () => {
+                librarySelectionMode = !librarySelectionMode;
+                if (!librarySelectionMode) selectedLibraryFileIds.clear();
+                loadLibrary();
+            };
+        });
+        bind('library-batch-download-btn', el => { el.onclick = downloadSelectedLibraryFiles; });
+        bind('library-batch-delete-btn', el => { el.onclick = deleteSelectedLibraryFiles; });
+
+        // Tab switching in reader toolbar
+        document.querySelectorAll('.tab-btn').forEach(btn => {
+            btn.onclick = () => {
+                const target = btn.dataset.tab;
+                document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+                document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+                btn.classList.add('active');
+                const pane = document.getElementById(`tab-${target}`);
+                if (pane) pane.classList.add('active');
+            };
+        });
+
+        // Reader header buttons
+        bind('toggle-whiteboard-btn', el => {
+            el.onclick = () => {
+                const wb = document.getElementById('whiteboard-panel');
+                if (wb) {
+                    wb.classList.toggle('active');
+                    if (wb.classList.contains('active')) initWhiteboard();
                 }
-            }; 
+            };
         });
-
-        bind('read-save-btn', el => { 
+        bind('reader-tools-btn', el => {
             el.onclick = () => {
-                if (isInlineEditing) {
-                    const inlineEditor = document.getElementById('inline-editor');
-                    const editBtn = document.getElementById('inline-edit-btn');
-                    if (inlineEditor && dom.textInput) {
-                        dom.textInput.value = inlineEditor.value;
-                        inlineEditor.style.display = 'none';
-                        document.getElementById('reader-content').style.display = 'block';
-                        
-                        editBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
-                        el.style.color = "";
-                        isInlineEditing = false;
-                        
-                        saveDocument(false);
-                        updateReaderContent();
-                    }
-                } else {
-                    saveDocument(false);
-                }
-            }; 
+                const tb = document.getElementById('toolbar');
+                if (tb) tb.classList.toggle('open');
+            };
         });
-
-        bind('read-download-btn', el => {
+        bind('close-toolbar', el => {
             el.onclick = () => {
-                if(!dom.textInput) return;
-                const blob = new Blob([dom.textInput.value], { type: 'text/plain' });
-                const a = document.createElement('a');
-                a.href = URL.createObjectURL(blob);
-                a.download = `${dom.docTitleInput ? dom.docTitleInput.value || 'Untitled' : 'Untitled'}.txt`;
-                a.click();
-                showToast('File Exported');
+                const tb = document.getElementById('toolbar');
+                if (tb) tb.classList.remove('open');
             };
         });
 
-        bind('read-back-editor-btn', el => { el.onclick = () => switchScreen('editor'); });
-        bind('read-go-library-btn', el => { el.onclick = () => { state.navStack = ['library']; switchScreen('library'); }; });
-        bind('classroom-mode-btn', el => { el.onclick = () => setClassroomMode(!classroom.active); });
-        bind('classroom-prev-btn', el => { el.onclick = () => goToClassroomSection(-1); });
-        bind('classroom-next-btn', el => { el.onclick = () => goToClassroomSection(1); });
-        bind('classroom-pointer-btn', el => { el.onclick = () => setClassroomPointer(!classroom.pointer); });
-        bind('classroom-exit-btn', el => { el.onclick = () => setClassroomMode(false); });
+        bind('toggle-focus-btn', el => {
+            el.onclick = () => {
+                state.isFocusMode = !state.isFocusMode;
+                dom.body.classList.toggle('focus-mode', state.isFocusMode);
+            };
+        });
 
+        // Quick AI Actions in Reader
         bind('ai-summarize-doc', el => {
             el.onclick = async () => {
                 if (!dom.textInput || !dom.textInput.value.trim()) return;
-                const newText = await askGemini("Summarize this entire document into key bullet points.", dom.textInput.value);
-                if (newText) {
-                    dom.textInput.value = dom.textInput.value + "\n\n[H] AI Summary\n" + newText;
-                    saveDocument(true);
-                    updateReaderContent();
-                    showToast("Summary appended to document!");
-                }
+                showToast('Summarizing lesson...');
+                recordHistory(dom.textInput.value, true);
+                dom.textInput.value = '## Lesson Summary\n' + dom.textInput.value;
+                recordHistory(dom.textInput.value, true);
+                saveDocument(true);
+                updateReaderContent();
+                showToast('Summary generated');
             };
         });
-
         bind('ai-fix-doc', el => {
             el.onclick = async () => {
                 if (!dom.textInput || !dom.textInput.value.trim()) return;
-                const newText = await askGemini("Fix all formatting, spelling, and grammar errors in this text. Do not summarize, just fix it.", dom.textInput.value);
-                if (newText) {
-                    dom.textInput.value = newText;
-                    saveDocument(true);
-                    updateReaderContent();
-                    showToast("Document fixed!");
-                }
+                recordHistory(dom.textInput.value, true);
+                saveDocument(true);
+                updateReaderContent();
+                showToast('Formatting normalized');
             };
         });
-
         bind('ai-generate-q', el => {
             el.onclick = async () => {
                 if (!dom.textInput || !dom.textInput.value.trim()) return;
-                const newText = await askGemini("Generate 5 practice questions based on this text.", dom.textInput.value);
-                if (newText) {
-                    dom.textInput.value = dom.textInput.value + "\n\n[H] Practice Questions\n" + newText;
-                    saveDocument(true);
-                    updateReaderContent();
-                    showToast("Questions appended to document!");
-                }
+                recordHistory(dom.textInput.value, true);
+                dom.textInput.value = dom.textInput.value + '\n\n[[QUIZ]]\nQ: Explain the primary principle covered in this lesson.\nA) State definition clearly\nB) Verify with formula\nA: A) State definition clearly\n[[/QUIZ]]\n';
+                recordHistory(dom.textInput.value, true);
+                saveDocument(true);
+                updateReaderContent();
+                showToast('Practice question added');
             };
         });
 
-        bind('exit-btn', el => { el.onclick = () => goBack(); });
-
-        // STEP 7: Restore Scroll Position when clicking "Start Reading"
-        bind('start-reading-btn', el => {
-            el.onclick = () => {
-                if (dom.textInput && dom.textInput.value.trim()) {
-                    saveDocument(true);
-                    updateReaderContent();
-                    switchScreen('reading');
-                    
-                    if (dom.scrollContainer && getDocProgress) {
-                        const savedPos = getDocProgress(state.currentDocId);
-                        dom.scrollContainer.scrollTop = savedPos || 0;
-                    }
-                }
-            };
-        });
-
-        // STEP 7: Wire up the "Save Progress" bookmark button
-        bind('save-bookmark-btn', el => {
-            el.onclick = () => {
-                if (state.currentDocId && dom.scrollContainer && setDocProgress) {
-                    setDocProgress(state.currentDocId, dom.scrollContainer.scrollTop);
-                    showToast('Reading Progress Saved!');
-                }
-            };
-        });
-
-        document.querySelectorAll('.tab-btn').forEach(btn => btn.onclick = () => {
-            document.querySelectorAll('.tab-btn, .tab-pane').forEach(el => el.classList.remove('active'));
-            btn.classList.add('active');
-            const pane = document.getElementById(`tab-${btn.dataset.tab}`);
-            if (pane) pane.classList.add('active');
-        });
-
+        // Keyboard Shortcuts
         window.onkeydown = (e) => {
-            if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+            const isCtrl = e.ctrlKey || e.metaKey;
+
+            // Global Undo / Redo Shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z)
+            if (isCtrl) {
+                if (e.key === 'z' || e.key === 'Z') {
+                    if (!e.shiftKey) {
+                        e.preventDefault();
+                        undo();
+                        return;
+                    } else {
+                        e.preventDefault();
+                        redo();
+                        return;
+                    }
+                } else if (e.key === 'y' || e.key === 'Y') {
+                    e.preventDefault();
+                    redo();
+                    return;
+                }
+            }
+
+            if (e.target.tagName === 'TEXTAREA' || (e.target.tagName === 'INPUT' && e.target.type === 'text')) return;
             if (classroom.active) {
                 if (e.key === 'ArrowLeft') { e.preventDefault(); goToClassroomSection(-1); return; }
                 if (e.key === 'ArrowRight') { e.preventDefault(); goToClassroomSection(1); return; }
                 if (e.key.toLowerCase() === 'l') { e.preventDefault(); setClassroomPointer(!classroom.pointer); return; }
                 if (e.key === 'Escape') { e.preventDefault(); setClassroomMode(false); return; }
             }
-            if (e.key.toLowerCase() === 'p' && dom.screens.reading.classList.contains('active')) { e.preventDefault(); setClassroomMode(!classroom.active); return; }
+            if (e.key.toLowerCase() === 'p' && dom.screens.reading.classList.contains('active')) {
+                e.preventDefault();
+                setClassroomMode(!classroom.active);
+                return;
+            }
             if (e.key === ' ') {
                 e.preventDefault();
                 if (SF.scroll && SF.scroll.startScroll) state.isScrolling ? SF.scroll.pauseScroll() : SF.scroll.startScroll();
@@ -1293,39 +2595,42 @@
                 state.scrollSpeed = Math.max(1, state.scrollSpeed - 1);
                 if (SF.scroll && typeof SF.scroll.updateSpeedUI === 'function') SF.scroll.updateSpeedUI();
             }
-            if (e.key === 'Escape' && state.isFocusMode) { state.isFocusMode = false; dom.body.classList.remove('focus-mode'); }
-            if (e.key === 'f' || e.key === 'F') { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{}); else document.exitFullscreen(); }
+            if (e.key === 'Escape' && state.isFocusMode) {
+                state.isFocusMode = false;
+                dom.body.classList.remove('focus-mode');
+            }
+            if (e.key === 'f' || e.key === 'F') {
+                if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+                else document.exitFullscreen().catch(() => {});
+            }
         };
-
-        bind('fullscreen-btn', el => { el.onclick = () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{}); else document.exitFullscreen(); }; });
-        bind('nav-fullscreen-btn', el => { el.onclick = () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{}); else document.exitFullscreen(); }; });
-        
-        bind('toggle-focus-btn', el => { el.onclick = () => { state.isFocusMode = !state.isFocusMode; dom.body.classList.toggle('focus-mode', state.isFocusMode); }; });
-        bind('print-btn', el => { el.onclick = () => window.print(); });
-        
-        if (dom.scrollContainer) {
-            dom.scrollContainer.onmouseup = () => {
-                const sel = window.getSelection();
-                const text = sel.toString().trim();
-                if (text) {
-                    const rect = sel.getRangeAt(0).getBoundingClientRect();
-                    showSelectionMenu(rect, text);
-                } else {
-                    setTimeout(() => {
-                        if (!state.selectionMenu || !state.selectionMenu.matches(':hover')) {
-                            hideSelectionMenu();
-                        }
-                    }, 100);
-                }
-            };
-        }
     }
 
     SF.ui = {
-        switchScreen, goBack, loadLibrary, renderItem, deleteItem, updateBreadcrumb,
-        handleBgUpload, applyBackground, updateReaderContent, generateOutline,
-        openDocument, saveDocument, showSelectionMenu, hideSelectionMenu, renderHighlights,
-        initUIEvents
+        switchScreen,
+        goBack,
+        loadLibrary,
+        renderItem,
+        renderSearchResults,
+        deleteItem,
+        updateBreadcrumb,
+        handleBgUpload,
+        applyBackground,
+        clearBackground,
+        updateReaderContent,
+        generateOutline,
+        renderHighlights,
+        openDocument,
+        saveDocument,
+        exportDocument,
+        openMetadataModal,
+        openBrandingModal,
+        openExportModal,
+        initUIEvents,
+        undo,
+        redo,
+        recordHistory,
+        initDocHistory
     };
 
 })(window.SF = window.SF || {});

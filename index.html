@@ -3,12 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <meta name="theme-color" content="#0b0f19" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#080c14" media="(prefers-color-scheme: dark)">
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="StudyFlow">
-    <title>StudyFlow Reader | Premium Reading Studio</title>
+    <title>StudyFlow Reader | Teacher Studio & Lesson Flow</title>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
     <link rel="preload" href="css/themes.css" as="style">
@@ -17,63 +17,137 @@
     <link rel="stylesheet" href="css/styles.css">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" href="assets/icons/studyflow-icon.svg" type="image/svg+xml">
+    <!-- KaTeX Math Engine -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" onload="if(window.SF&&SF.parser&&SF.parser.renderLaTeX)SF.parser.renderLaTeX();"></script>
+    <!-- PDF.js & Mammoth.js for client-side local document extraction -->
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
 </head>
 <body>
     <!-- Setup / Input Screen (Library / Homepage) -->
     <div id="setup-screen" class="screen active" role="main">
         <div class="library-container glass-panel">
             <header class="library-header">
-                <h1>StudyFlow <span>Reader</span></h1>
-                <div class="search-wrapper" style="flex: 1; max-width: 300px; position: relative; margin: 0 20px;">
-                    <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); opacity: 0.5;"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-                    <input type="search" id="library-search" placeholder="Search library..." autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Search library" style="width: 100%; padding: 10px 10px 10px 38px; border-radius: 20px; border: 1px solid var(--glass-border); background: var(--input-bg); color: var(--text-color); outline: none;">
+                <div class="header-brand">
+                    <h1>StudyFlow <span>Reader</span></h1>
+                    <span class="brand-version-badge">Teacher Studio</span>
+                </div>
+                <div class="search-wrapper">
+                    <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="search-icon"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                    <input type="search" id="library-search" placeholder="Search lessons, classes, subjects, formulas..." autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Search library">
                 </div>
                 <div class="header-actions">
-                    <button id="connect-fs-btn" class="btn secondary-btn" title="Sync with Local PC Folder" aria-label="Sync PC Folder">
-                        <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                        Sync PC
-                    </button>
-                    <button id="backup-library-btn" class="btn secondary-btn" title="Download a complete local backup">Backup</button>
-                    <input type="file" id="restore-library-input" accept="application/json,.json" style="display:none;">
-                    <label for="restore-library-input" class="btn secondary-btn" title="Restore a StudyFlow backup" role="button" tabindex="0">Restore</label>
-                    <div class="bg-upload-wrapper">
-                        <input type="file" id="home-bg-upload" accept="image/*" style="display:none" aria-hidden="true" tabindex="-1">
-                        <label for="home-bg-upload" class="btn secondary-btn" title="Set Library Background" role="button" tabindex="0">
-                            <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                            Set BG
-                        </label>
-                    </div>
                     <button id="new-doc-btn" class="btn primary-btn" aria-label="Create New Document">
                         <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
-                        New Doc
+                        <span>New Lesson</span>
                     </button>
                     <button id="new-folder-btn" class="btn secondary-btn" aria-label="Create New Folder">
                         <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
-                        Folder
+                        <span>Folder</span>
                     </button>
+                    <input type="file" id="import-multi-file-input" accept=".txt,.md,.markdown,.docx,.pdf,image/*" multiple style="display:none;">
+                    <label for="import-multi-file-input" class="btn secondary-btn" title="Import TXT, Markdown, PDF, DOCX or Images" role="button" tabindex="0">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                        <span>Import</span>
+                    </label>
+                    
+                    <!-- Tools & Settings Popover Menu -->
+                    <div class="dropdown-wrapper" id="home-tools-dropdown-wrapper">
+                        <button id="home-tools-btn" class="btn secondary-btn" title="Studio Tools & Settings" aria-expanded="false" aria-haspopup="true">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                            <span>Settings ▾</span>
+                        </button>
+                        <div id="home-tools-menu" class="dropdown-menu hidden" role="menu">
+                            <button id="branding-profile-btn" class="dropdown-item" role="menuitem">
+                                <span class="item-icon">🏫</span> Teacher & School Profile
+                            </button>
+                            <button id="demo-lessons-btn" class="dropdown-item" role="menuitem">
+                                <span class="item-icon">🎓</span> Load Demo Lessons
+                            </button>
+                            <label for="bg-file-input" class="dropdown-item" role="menuitem" style="cursor: pointer;">
+                                <span class="item-icon">🖼️</span> Set Custom Background
+                            </label>
+                            <button id="clear-bg-menu-btn" class="dropdown-item" role="menuitem">
+                                <span class="item-icon">🚫</span> Clear Background
+                            </button>
+                            <div class="dropdown-divider"></div>
+                            <button id="connect-fs-btn" class="dropdown-item" role="menuitem">
+                                <span class="item-icon">🔄</span> Link Local PC Folder
+                            </button>
+                            <button id="backup-library-btn" class="dropdown-item" role="menuitem">
+                                <span class="item-icon">💾</span> Backup Library (JSON)
+                            </button>
+                            <label for="restore-library-input" class="dropdown-item" role="menuitem" style="cursor: pointer;">
+                                <span class="item-icon">📥</span> Restore Backup
+                            </label>
+                            <input type="file" id="restore-library-input" accept="application/json,.json" style="display:none;">
+                            <input type="file" id="bg-file-input" accept="image/*" style="display:none;">
+                        </div>
+                    </div>
                 </div>
             </header>
-            <div class="library-browser">
+
+            <!-- Unified Library Navigation & Filter Toolbar -->
+            <div class="library-toolbar">
+                <nav class="lib-nav-tabs" role="tablist">
+                    <button class="lib-tab-btn active" data-filter="all" role="tab">📁 All</button>
+                    <button class="lib-tab-btn" data-filter="favorites" role="tab">⭐ Favorites</button>
+                    <button class="lib-tab-btn" data-filter="recent" role="tab">🕒 Recent</button>
+                    <button class="lib-tab-btn" data-filter="class" role="tab">📚 By Class</button>
+                    <button class="lib-tab-btn" data-filter="subject" role="tab">🔬 By Subject</button>
+                </nav>
+                <div class="lib-filter-controls">
+                    <select id="lib-class-filter" class="lib-filter-select" aria-label="Filter by Class">
+                        <option value="">All Classes</option>
+                    </select>
+                    <select id="lib-subject-filter" class="lib-filter-select" aria-label="Filter by Subject">
+                        <option value="">All Subjects</option>
+                    </select>
+                    <select id="lib-sort-select" class="lib-filter-select" aria-label="Sort Lessons">
+                        <option value="recent">Sort: Modified</option>
+                        <option value="name">Sort: Name (A–Z)</option>
+                        <option value="class">Sort: Class</option>
+                        <option value="created">Sort: Created</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Sub-bar: Breadcrumb & Multi-select -->
+            <div class="library-sub-bar">
                 <nav class="breadcrumb" aria-label="Breadcrumb">
-                    <button id="lib-back-btn" class="btn icon-btn" title="Go Back"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg></button>
-                    <button id="lib-home-btn" class="btn icon-btn" title="Go Home"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></button>
                     <div id="library-breadcrumb" class="breadcrumb-path"><span>Home</span></div>
                 </nav>
-                <div id="library-list" class="library-list" role="list"></div>
+                <div class="library-batch-bar" aria-label="Library multi-select actions">
+                    <button id="library-select-btn" class="btn secondary-btn" style="padding: 5px 12px; font-size: 0.8rem;">Select Files</button>
+                    <span id="library-selection-count" style="display: none;">0 selected</span>
+                    <button id="library-batch-download-btn" class="btn secondary-btn" disabled style="display: none; padding: 5px 10px; font-size: 0.8rem;">Export</button>
+                    <button id="library-batch-delete-btn" class="btn secondary-btn danger-btn" disabled style="display: none; padding: 5px 10px; font-size: 0.8rem;">Delete</button>
+                </div>
             </div>
+
+            <div id="library-list" class="library-list" role="list"></div>
         </div>
     </div>
 
     <!-- Document Editor Screen -->
     <div id="editor-screen" class="screen" role="region" aria-label="Document Editor">
         <div class="setup-container glass-panel">
-            <div class="editor-header" style="display: flex; gap: 15px; align-items: center; margin-bottom: 20px;">
-                <button id="back-to-library" class="btn icon-btn" title="Back to Library"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg></button>
-                <input type="text" id="doc-title" placeholder="Document Title..." class="title-input" autocomplete="off" enterkeyhint="next" style="margin-bottom: 0;">
+            <div class="editor-header" style="display: flex; gap: 15px; align-items: center; margin-bottom: 15px;">
+                <button id="back-to-library" class="btn icon-btn" title="Back to Library"><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg></button>
+                <input type="text" id="doc-title" placeholder="Lesson / Document Title..." class="title-input" autocomplete="off" enterkeyhint="next" style="margin-bottom: 0;">
+                <button id="editor-meta-btn" class="btn secondary-btn" title="Edit Class, Subject & Topic Classification">🏷️ Info</button>
             </div>
+
+            <!-- Editor Quick Metadata Strip -->
+            <div class="editor-meta-strip">
+                <input type="text" id="doc-class" class="editor-meta-input" placeholder="Class / Grade (e.g. Class 9)">
+                <input type="text" id="doc-subject" class="editor-meta-input" placeholder="Subject (e.g. Physics)">
+                <input type="text" id="doc-chapter" class="editor-meta-input" placeholder="Chapter (e.g. Chapter 5: Optics)">
+                <input type="text" id="doc-topic" class="editor-meta-input" placeholder="Topic (e.g. Mirror Formula)">
+            </div>
+
             <div class="input-area" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
                 <div class="editor-format-bar" aria-label="Formatting tools">
                     <button type="button" data-editor-wrap="**" title="Bold"><b>B</b></button>
@@ -83,30 +157,30 @@
                     <button type="button" id="insert-table-btn" title="Insert an editable table">Table</button>
                     <button type="button" id="insert-image-url-editor-btn" title="Add an image URL">Image URL</button>
                     <button type="button" id="insert-quiz-btn" title="Insert an offline quiz question">Quiz</button>
+                    <button type="button" id="insert-math-btn" title="Insert LaTeX Formula">Math (\(x\))</button>
                 </div>
-                <textarea id="text-input" placeholder="Paste your text, notes, or AI responses here..."></textarea>
-                <div class="file-upload-wrapper" style="margin-top: 15px;">
-                    <input type="file" id="file-input" accept=".txt,.md,.markdown,text/plain,text/markdown" style="display:none;">
+                <textarea id="text-input" placeholder="Paste lesson notes, exam questions, or markdown text here..."></textarea>
+                <div class="file-upload-wrapper" style="margin-top: 15px; display: flex; gap: 10px; flex-wrap: wrap;">
+                    <input type="file" id="file-input" accept=".txt,.md,.markdown,.docx,.pdf,text/plain,text/markdown" style="display:none;">
                     <input type="file" id="editor-image-input" accept="image/*" style="display:none;">
                     <label for="file-input" class="btn secondary-btn" role="button" tabindex="0">
                         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
-                        Import text / Markdown
+                        Import File (.txt, .md, .docx, .pdf)
                     </label>
-                    <label for="editor-image-input" class="btn secondary-btn" role="button" tabindex="0" style="margin-left:10px;">Add image from device</label>
+                    <label for="editor-image-input" class="btn secondary-btn" role="button" tabindex="0">Add Image</label>
                 </div>
             </div>
             <div class="editor-footer">
-                <button id="download-doc-btn" class="btn secondary-btn"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Download</button>
+                <button id="download-doc-btn" class="btn secondary-btn"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Export File</button>
                 <button id="save-doc-btn" class="btn secondary-btn"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Save</button>
-                <button id="start-reading-btn" class="btn primary-btn">Start Reading <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></button>
+                <button id="start-reading-btn" class="btn primary-btn">Start Reading / Teaching <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></button>
             </div>
         </div>
     </div>
 
-    <!-- Reading Screen -->
+    <!-- Reading & Presentation Screen -->
     <div id="reading-screen" class="screen" role="region" aria-label="Reading Interface">
-        
-        <!-- NEW STEP 6: Dedicated Top Navigation Bar -->
+        <!-- Dedicated Top Navigation Bar -->
         <nav class="reader-nav glass-panel">
             <div class="nav-group">
                 <button class="btn secondary-btn" id="read-back-editor-btn" title="Back to Editor">
@@ -118,9 +192,13 @@
                 <span class="brand" id="reader-doc-title">StudyFlow</span>
             </div>
             <div class="nav-group right">
-                <button class="btn primary-btn" id="classroom-mode-btn" title="Classroom Mode (P)">Present</button>
+                <button class="btn primary-btn" id="classroom-mode-btn" title="Classroom Presentation Mode (P)">
+                    📺 Present
+                </button>
+                <button class="btn secondary-btn" id="export-suite-btn" title="Export as PDF, Worksheet, Slides, or HTML">
+                    📤 Export
+                </button>
                 <button class="icon-btn" id="read-save-btn" title="Save & Sync"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg></button>
-                <button class="icon-btn" id="read-download-btn" title="Download"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
                 <button class="icon-btn" id="fullscreen-btn" title="Fullscreen (F)"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
                 <button class="btn secondary-btn" id="read-go-library-btn" title="Exit to Library">
                     ⌂ Library
@@ -128,12 +206,12 @@
             </div>
         </nav>
 
-        <!-- Floating Tools Panel (Cleaned up) -->
+        <!-- Floating Tools Panel -->
         <aside id="toolbar" class="toolbar glass-panel" aria-label="Reading Tools">
-            <div class="toolbar-actions" style="display: flex; gap: 10px; margin-bottom: 20px;">
-                <button class="btn secondary-btn" id="inline-edit-btn" style="flex: 1;">✏️ Edit Inline</button>
-                <button class="btn secondary-btn" id="toggle-focus-btn" style="flex: 1;">🎯 Focus</button>
-                <button class="btn secondary-btn" id="whiteboard-toggle-btn" style="flex: 1;">🖊️ Board</button>
+            <div class="toolbar-actions" style="display: flex; gap: 8px; margin-bottom: 16px;">
+                <button class="btn secondary-btn" id="inline-edit-btn" style="flex: 1; font-size: 0.82rem;">✏️ Edit</button>
+                <button class="btn secondary-btn" id="toggle-focus-btn" style="flex: 1; font-size: 0.82rem;">🎯 Focus</button>
+                <button class="btn secondary-btn" id="whiteboard-toggle-btn" style="flex: 1; font-size: 0.82rem;">🖊️ Board</button>
             </div>
 
             <div class="reading-stats">
@@ -164,21 +242,36 @@
             <div class="tab-content">
                 <div class="tab-pane active" id="tab-appearance" role="tabpanel">
                     <div class="control-group">
-                        <label for="theme-select">Theme</label>
+                        <label for="theme-select">Theme (11 Presets)</label>
                         <select id="theme-select">
-                            <optgroup label="Modern"><option value="amoled">AMOLED Black</option><option value="oled">True Black (OLED)</option><option value="minimal">Minimal White</option><option value="glass">Glassmorphism</option></optgroup>
-                            <optgroup label="Reading"><option value="paper">Warm Paper</option><option value="night">Night Blue</option><option value="forest">Eye Comfort Green</option><option value="sepia">Sepia Reading</option></optgroup>
-                            <optgroup label="Developer"><option value="dracula">Dracula</option><option value="nord">Nord Arctic</option><option value="cyberpunk">Cyberpunk</option></optgroup>
+                            <optgroup label="Modern & Dark">
+                                <option value="amoled">AMOLED Black</option>
+                                <option value="oled">True Black (OLED)</option>
+                                <option value="glass">Glassmorphism</option>
+                            </optgroup>
+                            <optgroup label="Reading & Comfort">
+                                <option value="minimal">Minimal White</option>
+                                <option value="paper">Warm Paper</option>
+                                <option value="night">Night Blue</option>
+                                <option value="forest">Eye Comfort Green</option>
+                                <option value="sepia">Sepia Reading</option>
+                            </optgroup>
+                            <optgroup label="Special / Developer">
+                                <option value="dracula">Dracula</option>
+                                <option value="nord">Nord Arctic</option>
+                                <option value="cyberpunk">Cyberpunk</option>
+                            </optgroup>
                         </select>
                     </div>
-                    <div class="slider-container"><label>Page Width: <span id="width-val">800px</span></label><input type="range" id="text-width" min="400" max="1600" value="800" step="50"></div>
+                    <div class="slider-container"><label>Page Width: <span id="width-val">820px</span></label><input type="range" id="text-width" min="400" max="1600" value="820" step="50"></div>
                     <div class="slider-container"><label>Brightness</label><input type="range" id="brightness" min="20" max="100" value="100"></div>
                     <div class="slider-container"><label>Background Blur: <span id="blur-val">0px</span></label><input type="range" id="bg-blur" min="0" max="50" value="0"></div>
                     <div class="control-group">
                         <label>Custom Colors</label>
-                        <div class="flex-row" style="gap: 10px; margin-top: 5px; display: flex;">
-                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Headings</label><input type="color" id="heading-color-picker" value="#3b82f6" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
-                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Paragraphs</label><input type="color" id="para-color-picker" value="#e0e0e0" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
+                        <div class="flex-row" style="gap: 8px; margin-top: 5px; display: flex;">
+                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Headings</label><input type="color" id="heading-color-picker" value="#3b82f6" title="Heading color" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
+                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Questions</label><input type="color" id="question-color-picker" value="#3b82f6" title="Question color" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
+                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Paragraphs</label><input type="color" id="para-color-picker" value="#e2e8f0" title="Paragraph text color" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
                         </div>
                     </div>
                 </div>
@@ -200,12 +293,26 @@
                         <select id="image-shape"><option value="rounded">Rounded</option><option value="square">Square / Rectangle</option><option value="circle">Circle</option><option value="hexagon">Hexagon</option><option value="star">Star</option><option value="transparent">Transparent</option><option value="emoji">Emoji / Sticker</option></select>
                     </div>
                     <hr style="opacity: 0.1; margin: 20px 0; border: none; border-top: 1px solid var(--text-color);">
+                    <div class="control-group learning-level-tools">
+                        <label for="learning-level-select">Student learning level</label>
+                        <select id="learning-level-select">
+                            <option value="class4">Class 4 — very simple</option>
+                            <option value="class5">Class 5 — simple</option>
+                            <option value="class6" selected>Class 6 — clear</option>
+                            <option value="class7">Class 7 — detailed</option>
+                            <option value="class89">Class 8–9 — academic</option>
+                            <option value="original">Teacher / Original</option>
+                        </select>
+                        <p class="image-help">Creates an offline simplified copy without altering formulas, numbers, names, or tables.</p>
+                        <button id="create-level-copy-btn" class="btn secondary-btn" style="width:100%;">Create level copy</button>
+                    </div>
+                    <hr style="opacity: 0.1; margin: 20px 0; border: none; border-top: 1px solid var(--text-color);">
                     <div class="control-group">
                         <label>Typography</label>
                         <select id="font-family" style="margin-bottom: 15px;"><option value="system-ui, -apple-system, sans-serif">Modern System (Sans)</option><option value="Georgia, 'Times New Roman', serif">Classic Academic (Serif)</option><option value="'Courier New', Courier, monospace">Typewriter (Mono)</option><option value="'Comic Sans MS', 'Chalkboard SE', cursive, sans-serif">Dyslexia Friendly</option></select>
-                        <div class="slider-container"><label>Font Size: <span id="font-size-val">24px</span></label><input type="range" id="font-size" min="12" max="200" value="24"></div>
-                        <div class="slider-container"><label>Line Spacing: <span id="line-height-val">1.6</span></label><input type="range" id="line-height" min="10" max="40" value="16"></div>
-                        <div class="slider-container"><label>Paragraph Gap: <span id="para-space-val">20px</span></label><input type="range" id="para-space" min="0" max="100" value="20"></div>
+                        <div class="slider-container"><label>Font Size: <span id="font-size-val">22px</span></label><input type="range" id="font-size" min="12" max="200" value="22"></div>
+                        <div class="slider-container"><label>Line Spacing: <span id="line-height-val">1.65</span></label><input type="range" id="line-height" min="10" max="40" value="16"></div>
+                        <div class="slider-container"><label>Paragraph Gap: <span id="para-space-val">18px</span></label><input type="range" id="para-space" min="0" max="100" value="18"></div>
                     </div>
                     <hr style="opacity: 0.1; margin: 20px 0; border: none; border-top: 1px solid var(--text-color);">
                     <div class="toggle-container"><label class="toggle-switch"><input type="checkbox" id="ruler-toggle"><span class="toggle-slider"></span></label><span>Reading Ruler</span></div>
@@ -216,9 +323,9 @@
                 <div class="tab-pane" id="tab-ai" role="tabpanel">
                     <div class="control-group">
                         <label style="color: #a855f7; font-size: 1.1rem;">🤖 Gemini AI Assistant</label>
-                        <p style="font-size: 0.85rem; opacity: 0.8; margin-bottom: 15px; line-height: 1.4;">Highlight any text in the reader to edit it with AI, or use the document-wide tools below.</p>
+                        <p style="font-size: 0.85rem; opacity: 0.8; margin-bottom: 15px; line-height: 1.4;">Highlight text to edit it, or run document-wide assistance.</p>
                         
-                        <button id="ai-summarize-doc" class="btn secondary-btn" style="width: 100%; margin-bottom: 10px; border-color: #a855f7; color: #a855f7;">Summarize Document</button>
+                        <button id="ai-summarize-doc" class="btn secondary-btn" style="width: 100%; margin-bottom: 10px; border-color: #a855f7; color: #a855f7;">Summarize Lesson</button>
                         <button id="ai-fix-doc" class="btn secondary-btn" style="width: 100%; margin-bottom: 10px;">Fix Formatting & Grammar</button>
                         <button id="ai-generate-q" class="btn secondary-btn" style="width: 100%; margin-bottom: 15px;">Generate Practice Questions</button>
                     </div>
@@ -238,7 +345,6 @@
             </div>
             <canvas id="whiteboard-canvas" aria-label="Draw here with mouse, touch, or stylus"></canvas>
         </section>
-        <div id="classroom-clock" class="classroom-clock" aria-live="polite">00:00</div>
         <div id="classroom-pointer" class="classroom-pointer" aria-hidden="true"></div>
         <nav id="classroom-controls" class="classroom-controls" aria-label="Classroom presentation controls">
             <button id="classroom-prev-btn" class="btn secondary-btn" title="Previous section (Left Arrow)">‹ Previous</button>
@@ -248,13 +354,163 @@
             <button id="classroom-exit-btn" class="btn primary-btn" title="Exit Classroom Mode (Escape)">Exit</button>
         </nav>
         <main class="reader-scroll-container" id="reader-scroll-container" tabindex="-1">
-            <article id="reader-content" class="reader-content" aria-label="Document Content"></article>
+            <article id="reader-content" class="reader-content" aria-label="Document Content">
+                <!-- Branding Header rendered dynamically -->
+                <div id="reader-branding-container"></div>
+                <div id="reader-body-content"></div>
+            </article>
             <textarea id="inline-editor" style="display: none; width: 100%; max-width: var(--text-width); margin: 0 auto; min-height: 60vh; background: var(--input-bg); color: var(--text-color); border: 2px dashed var(--accent-color); border-radius: 12px; padding: 25px; font-size: 1.1rem; line-height: 1.6; resize: vertical; outline: none;"></textarea>
             <div class="end-spacer" style="height: 60vh;" aria-hidden="true"></div>
         </main>
         <div id="toast" class="toast hidden" role="alert" aria-live="assertive">Message</div>
     </div>
 
+    <!-- Modals & Overlays -->
+    <!-- 1. Lesson Metadata Modal -->
+    <div id="meta-modal" class="modal-overlay hidden" aria-modal="true" role="dialog">
+        <div class="modal-dialog">
+            <div class="modal-header">
+                <h2>Lesson Classification & Info</h2>
+                <button class="icon-btn modal-close-btn" data-modal="meta-modal">✖</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-row">
+                    <label for="meta-title-input">Lesson Title</label>
+                    <input type="text" id="meta-title-input" class="form-input" placeholder="e.g. Cell Structure & Division">
+                </div>
+                <div class="form-row">
+                    <label for="meta-class-input">Class / Grade Level</label>
+                    <input type="text" id="meta-class-input" class="form-input" placeholder="e.g. Class 9, Grade 10, Primary 5">
+                </div>
+                <div class="form-row">
+                    <label for="meta-subject-input">Subject</label>
+                    <input type="text" id="meta-subject-input" class="form-input" placeholder="e.g. Biology, Physics, Mathematics">
+                </div>
+                <div class="form-row">
+                    <label for="meta-chapter-input">Chapter / Unit</label>
+                    <input type="text" id="meta-chapter-input" class="form-input" placeholder="e.g. Chapter 5: The Fundamental Unit of Life">
+                </div>
+                <div class="form-row">
+                    <label for="meta-topic-input">Topic</label>
+                    <input type="text" id="meta-topic-input" class="form-input" placeholder="e.g. Organelles, Mitosis & Meiosis">
+                </div>
+                <div class="form-row">
+                    <label for="meta-tags-input">Keywords / Tags (comma separated)</label>
+                    <input type="text" id="meta-tags-input" class="form-input" placeholder="e.g. NCERT, Cells, Diagrams, Quiz">
+                </div>
+                <div class="toggle-container" style="margin-top: 10px;">
+                    <label class="toggle-switch"><input type="checkbox" id="meta-fav-toggle"><span class="toggle-slider"></span></label>
+                    <span>⭐ Mark as Favorite Lesson</span>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn secondary-btn modal-close-btn" data-modal="meta-modal">Cancel</button>
+                <button id="meta-save-btn" class="btn primary-btn">Save Changes</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 2. Teacher & School Profile Modal -->
+    <div id="branding-modal" class="modal-overlay hidden" aria-modal="true" role="dialog">
+        <div class="modal-dialog">
+            <div class="modal-header">
+                <h2>Teacher & School Branding</h2>
+                <button class="icon-btn modal-close-btn" data-modal="branding-modal">✖</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-row">
+                    <label for="brand-teacher-name">Teacher / Educator Name</label>
+                    <input type="text" id="brand-teacher-name" class="form-input" placeholder="e.g. Prof. Alex Morgan">
+                </div>
+                <div class="form-row">
+                    <label for="brand-school-name">School / Academy / Institution Name</label>
+                    <input type="text" id="brand-school-name" class="form-input" placeholder="e.g. Apex International Academy">
+                </div>
+                <div class="form-row">
+                    <label for="brand-title-role">Title / Department</label>
+                    <input type="text" id="brand-title-role" class="form-input" placeholder="e.g. Senior Faculty — Department of Science">
+                </div>
+                <div class="form-row">
+                    <label for="brand-academic-year">Academic Term / Session</label>
+                    <input type="text" id="brand-academic-year" class="form-input" placeholder="e.g. Academic Session 2026–2027">
+                </div>
+                <div class="form-row">
+                    <label for="brand-tagline">Motto / Tagline</label>
+                    <input type="text" id="brand-tagline" class="form-input" placeholder="e.g. Inspiring Excellence in Every Learner">
+                </div>
+                <div class="form-row">
+                    <label for="brand-logo-url">School / Academy Logo</label>
+                    <div style="display: flex; gap: 12px; align-items: center; margin-top: 4px;">
+                        <div id="brand-logo-preview-box" style="width: 56px; height: 56px; border-radius: 10px; border: 2px dashed var(--glass-border); display: flex; align-items: center; justify-content: center; background: var(--input-bg); overflow: hidden; flex-shrink: 0;">
+                            <img id="brand-logo-preview" src="" alt="Logo Preview" style="width: 100%; height: 100%; object-fit: contain; display: none;">
+                            <span id="brand-logo-placeholder" style="font-size: 1.5rem; opacity: 0.4;">🏫</span>
+                        </div>
+                        <div style="flex: 1; display: flex; flex-direction: column; gap: 6px;">
+                            <input type="file" id="brand-logo-file-input" accept="image/*" style="font-size: 0.8rem;">
+                            <div style="display: flex; gap: 6px;">
+                                <input type="text" id="brand-logo-url" class="form-input" placeholder="Or paste direct image URL (https://...)" style="font-size: 0.82rem; padding: 6px 10px; flex: 1;">
+                                <button type="button" id="brand-logo-clear-btn" class="btn secondary-btn" style="padding: 4px 10px; font-size: 0.78rem;" title="Remove Logo">Remove</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn secondary-btn modal-close-btn" data-modal="branding-modal">Cancel</button>
+                <button id="branding-save-btn" class="btn primary-btn">Save Profile</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 3. Multi-Format Export Modal -->
+    <div id="export-modal" class="modal-overlay hidden" aria-modal="true" role="dialog">
+        <div class="modal-dialog">
+            <div class="modal-header">
+                <h2>Export Lesson & Materials</h2>
+                <button class="icon-btn modal-close-btn" data-modal="export-modal">✖</button>
+            </div>
+            <div class="modal-body">
+                <div class="export-option-card" id="export-pdf-btn">
+                    <div class="export-option-icon">📄</div>
+                    <div class="export-option-text">
+                        <h4>Print / Save as PDF Notes</h4>
+                        <p>Clean, formatted document layout with your school header, styled tables, and KaTeX equations.</p>
+                    </div>
+                </div>
+
+                <div class="export-option-card" id="export-worksheet-btn">
+                    <div class="export-option-icon">📝</div>
+                    <div class="export-option-text">
+                        <h4>Printable Student Worksheet</h4>
+                        <p>Formatted test sheet with Student Name, Roll No, Date header, and answer spaces for quizzes and questions.</p>
+                    </div>
+                </div>
+
+                <div class="export-option-card" id="export-standalone-html-btn">
+                    <div class="export-option-icon">🌐</div>
+                    <div class="export-option-text">
+                        <h4>Shareable Standalone HTML</h4>
+                        <p>Self-contained single file with embedded styles & math. Students can open it anywhere offline on phones or laptops.</p>
+                    </div>
+                </div>
+
+                <div class="export-option-card" id="export-raw-txt-btn">
+                    <div class="export-option-icon">📑</div>
+                    <div class="export-option-text">
+                        <h4>Export Raw Text / Markdown</h4>
+                        <p>Standard plain text / markdown file preserving all headings, formulas, and quiz markers.</p>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn secondary-btn modal-close-btn" data-modal="export-modal">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="classroom-clock" class="classroom-clock" aria-live="polite">00:00</div>
+
+    <!-- Scripts in dependency-safe order -->
     <script defer src="js/utils.js"></script>
     <script defer src="js/storage.js"></script>
     <script defer src="js/sync.js"></script>

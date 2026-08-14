@@ -28,7 +28,12 @@
             .replace(/\*(.*?)\*/g, '<em>$1</em>')
             .replace(/`([^`]+)`/g, '<code>$1</code>')
             .replace(/\[u\](.*?)\[\/u\]/gi, '<u>$1</u>')
-            .replace(/\[c=([^\]]+)\](.*?)\[\/c\]/gi, '<span style="color:$1">$2</span>');
+            .replace(/\[c=([^\]]+)\](.*?)\[\/c\]/gi, '<span style="color:$1">$2</span>')
+            .replace(/==(?:(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)\|)?([^=\n]+)==/g, (match, color, content) => {
+                const bg = color ? color : 'var(--highlight-bg, #facc15)';
+                const fg = '#0f172a';
+                return `<mark class="user-inline-highlight" style="background-color:${bg};color:${fg};padding:0.1em 0.35em;border-radius:4px;">${content}</mark>`;
+            });
     }
 
     function parseImageMarker(marker) {
@@ -73,7 +78,48 @@
     }
 
     function isAnswerLine(line) {
-        return /^(?:\*\*)?[a-z]\.(?:\*\*)?\s+/i.test(line) || /^\*\*(?:given|using formula):?\*\*/i.test(line);
+        const plain = line.replace(/\*\*/g, '').trim();
+        if (plain.endsWith('?') || /^(?:q\.?\s*\d+|question\s*\d+|ques\.?\s*\d+)\b/i.test(plain)) return false;
+        const stripped = plain.replace(SUB_ITEM_RE, '').trim();
+        if (QUESTION_START_RE.test(stripped) || QUESTION_PHRASES.some(p => plain.toLowerCase().includes(p) || stripped.toLowerCase().includes(p))) {
+            return false;
+        }
+        return /^(?:ans\.?|answer:?|solution:?)\b/i.test(plain) || /^\*\*(?:given|using formula):?\*\*/i.test(line);
+    }
+
+    function isCalculationLabel(line) {
+        const label = line.replace(/\*\*/g, '').trim().replace(/[,:]$/, '').toLowerCase();
+        return ['given', 'we know that', 'now', 'therefore', 'solution', 'using formula', 'formula'].includes(label);
+    }
+
+    function isCalculationLine(line) {
+        const plain = line.replace(/\*\*/g, '').trim();
+        return /^(?:therefore|hence|so|answer|result)\b/i.test(plain) || /^[A-Za-z]\s*=/.test(plain) || /__LATEX_BLOCK_\d+__/.test(plain);
+    }
+
+    function normalizeChatGptMath(text) {
+        // Some copied ChatGPT blocks lose the slash around display delimiters and
+        // arrive as [ ...latex... ]. Restore only brackets that contain LaTeX.
+        let normalized = text.replace(/^\[\s*\n([\s\S]*?)\n\s*\]$/gm, (match, formula) => {
+            return /\\(?:frac|times|div|sqrt|sum|int|left|right|cdot|degree|mathrm|text|[a-zA-Z]+\{)/.test(formula) || /[A-Za-z0-9)]\s*=\s*[-+A-Za-z0-9.(]/.test(formula)
+                ? `\\[\n${formula}\n\\]`
+                : match;
+        });
+        // Protect complete display blocks before detecting standalone equations.
+        const displayBlocks = [];
+        normalized = normalized.replace(/\\\[[\s\S]*?\\\]/g, block => {
+            displayBlocks.push(block);
+            return `__DISPLAY_MATH_${displayBlocks.length - 1}__`;
+        });
+        // Render standalone calculation lines that ChatGPT supplies without any
+        // $/\\( delimiters, e.g. F = \\frac{42 \\times 180}{100} + 32.
+        normalized = normalized.replace(/^\s*((?:[A-Za-z]\s*=\s*)?[^\n]*\\(?:frac|times|div|sqrt|sum|int|cdot|pm|neq)\b[^\n]*)\s*$/gm, (match, formula) => {
+            const trimmedFormula = formula.trim();
+            if (trimmedFormula.startsWith('\\[') || trimmedFormula.startsWith('\\(') || trimmedFormula.startsWith('$')) return match;
+            return `\\[${formula.trim()}\\]`;
+        });
+        displayBlocks.forEach((block, index) => { normalized = normalized.replace(`__DISPLAY_MATH_${index}__`, block); });
+        return normalized;
     }
 
     // =====================================================================
@@ -103,17 +149,26 @@
     // ADVANCED Auto-heading / Auto-question detection engine
     // =====================================================================
 
+    const EXAM_SECTION_START_RE = /^(group|section|part|set|unit|chapter|lesson|module|exercise|experiment|activity|practicum|paper|test)\b/i;
+    const EXAM_CATEGORY_HEADING_RE = /^(very\s+short\s+answer|short\s+answer|long\s+answer|multiple\s+choice|objective\s+type|subjective\s+type|case\s+study|case\s+based|assertion\s*(&|and|-)?\s*reason|descriptive\s+questions?|practical\s+based|model\s+questions?|sample\s+questions?|general\s+instructions?|instructions?:)/i;
+    const ATTEMPT_HEADING_RE = /^(attempt\s+(all|any\b|every)|answer\s+(all|any\b|the\s+following\s+groups?))/i;
+    const MARKS_PATTERN_RE = /(?:\(\s*\d+\s*[x×*]\s*\d+\s*=\s*\d+[^)]*\)|\[\s*\d+\s*[x×*]\s*\d+\s*=\s*\d+[^\]]*\]|\(\s*\d+\s*(?:marks?|pts?|points?)\s*\)|\[\s*\d+\s*(?:marks?|pts?|points?)\s*\])/i;
+
     const QUESTION_PHRASES = [
-        'give reason', 'give a reason', 'give reasons', 
+        'give reason', 'give a reason', 'give reasons', 'give reasons for', 'give reasons why',
         'fill in the blank', 'fill in the blanks', 'fill in the missing',
         'true or false', 'true / false', 't/f',
-        'choose the correct', 'choose the best', 'select the correct',
-        'multiple choice', 'match the following', 'match these',
+        'tick the correct', 'tick the best', 'tick the alternative', 'tick (√)', 'tick (✓)',
+        'choose the correct', 'choose the best', 'choose the alternative', 'select the correct', 'select the best',
+        'multiple choice', 'match the following', 'match these', 'match column',
         'write short note', 'write a short note', 'write notes on',
-        'calculate the', 'find the value', 'determine the',
-        'state whether', 'justify your answer', 'explain briefly',
+        'calculate the', 'find the value', 'determine the', 'derive an expression', 'derive the formula',
+        'state whether', 'justify your answer', 'explain briefly', 'explain why',
         'differentiate between', 'distinguish between', 'compare and contrast',
-        'what is', 'how does', 'why does', 'describe the', 'based on the'
+        'what is', 'how does', 'why does', 'describe the', 'based on the',
+        'numerical problem', 'numerical problems', 'practice problems', 'short answer question', 'short answer questions',
+        'answer the following', 'solve the following', 'state and explain', 'write the difference between',
+        'prove that', 'show that'
     ];
 
     const QUESTION_START_WORDS = [
@@ -132,12 +187,15 @@
     
     const QUESTION_START_RE = new RegExp(`^(${QUESTION_START_WORDS.join('|')})\\b`, 'i');
     const NUMBERED_Q_RE = /^(q\.?\s*\d+|question\s*\d+|ques\.?\s*\d+)\b/i;
-    const LIST_MARKER_RE = /^[\(\[]?[a-zA-Z0-9]{1,4}[\)\.\]]\s*/;
-    const SECTION_WORD_RE = /^(chapter|unit|topic|lesson|section|part|module|exercise)\b/i;
+    const SUB_ITEM_RE = /^(\([a-zA-Z0-9]{1,3}\)|[a-zA-Z0-9]{1,3}[\.\)])\s+/;
+    const NUMERICAL_HEADING_RE = /^(\d+(\.\d+)*)\s+([A-Z][\w\s\-:]{2,80})$/;
 
     function classifyLine(trimmed, useHeadings, useQuestions) {
-        const mdHeadingMatch = trimmed.match(/^(#{1,6})\s*(.*)/);
-        if (mdHeadingMatch) return { type: 'md-heading', level: mdHeadingMatch[1].length, text: mdHeadingMatch[2] };
+        // Explicit Markdown Headings (Gated strictly by useHeadings)
+        if (useHeadings) {
+            const mdHeadingMatch = trimmed.match(/^(#{1,6})\s*(.*)/);
+            if (mdHeadingMatch) return { type: 'md-heading', level: mdHeadingMatch[1].length, text: mdHeadingMatch[2] };
+        }
 
         const words = trimmed.split(/\s+/).filter(Boolean);
         const wordCount = words.length;
@@ -148,26 +206,59 @@
         const isOptionLabel = OPTION_LABEL_START_RE.test(trimmed);
         const lowerTrimmed = trimmed.toLowerCase();
 
-        if (useQuestions && !isOptionLabel) {
-            const stripped = trimmed.replace(LIST_MARKER_RE, '').trim();
-            if (endsWithQMark) return { type: 'question' };
-            if (NUMBERED_Q_RE.test(trimmed)) return { type: 'question' };
-            
-            const hasQuestionPhrase = QUESTION_PHRASES.some(phrase => lowerTrimmed.includes(phrase));
-            if (hasQuestionPhrase && wordCount <= 40) return { type: 'question' };
-
-            const isCommandQuestion = wordCount <= 40 && (QUESTION_START_RE.test(trimmed) || QUESTION_START_RE.test(stripped));
-            if (isCommandQuestion) return { type: 'question' };
-        }
-
+        // 1. Major Exam & Structural Section Headings (e.g. "Group A: Tick (√) the best alternative... (3 x 1 = 3 Marks)")
         if (useHeadings && !endsWithQMark && !isOptionLabel) {
-            if (trimmed.length > 2 && trimmed.length < 150 && trimmed.startsWith('**') && trimmed.endsWith('**')) return { type: 'heading' };
-            if (wordCount <= 15 && SECTION_WORD_RE.test(trimmed)) return { type: 'heading' };
-            if (wordCount <= 12 && !endsWithTerminal && startsCapital && trimmed.endsWith(':')) return { type: 'heading' };
+            // Group A, Section B, Part 1, Chapter 5, Unit 2
+            if (EXAM_SECTION_START_RE.test(trimmed) && (wordCount <= 30 || MARKS_PATTERN_RE.test(trimmed) || trimmed.includes(':') || trimmed.includes('-'))) {
+                return { type: 'heading' };
+            }
+            // Category headers like "Short Answer Questions (6 x 2 = 12 Marks)"
+            if (EXAM_CATEGORY_HEADING_RE.test(trimmed) && wordCount <= 25) {
+                return { type: 'heading' };
+            }
+            // Instructions like "Attempt all questions from Group A:"
+            if (ATTEMPT_HEADING_RE.test(trimmed) && wordCount <= 25) {
+                return { type: 'heading' };
+            }
+            // Standalone bold line
+            if (trimmed.length > 2 && trimmed.length < 150 && trimmed.startsWith('**') && trimmed.endsWith('**')) {
+                return { type: 'heading' };
+            }
+            // Numbered Section like 1.1 Introduction
+            if (NUMERICAL_HEADING_RE.test(trimmed) && wordCount <= 12) {
+                return { type: 'heading' };
+            }
+            // Short Title followed by colon
+            if (wordCount <= 12 && !endsWithTerminal && startsCapital && trimmed.endsWith(':') && !QUESTION_START_RE.test(trimmed)) {
+                return { type: 'heading' };
+            }
+            // All-caps or Title-case Header lines
             if (wordCount <= 10 && trimmed.length < 80 && !endsWithTerminal && startsCapital && !/[,;]$/.test(trimmed)) {
                 const capWords = words.filter(w => /^[A-Z0-9($"'“]/.test(w)).length;
                 if (capWords / wordCount >= 0.8) return { type: 'heading' };
             }
+        }
+
+        // 2. Question Detection (strictly gated by useQuestions)
+        const stripped = trimmed.replace(SUB_ITEM_RE, '').trim();
+        const lowerStripped = stripped.toLowerCase();
+        const hasQuestionPhrase = QUESTION_PHRASES.some(phrase => lowerTrimmed.includes(phrase) || lowerStripped.includes(phrase));
+        const isCommandQuestion = wordCount <= 45 && (QUESTION_START_RE.test(trimmed) || QUESTION_START_RE.test(stripped));
+        const isColonQuestion = trimmed.endsWith(':') && wordCount <= 20 && (QUESTION_START_RE.test(trimmed) || QUESTION_START_RE.test(stripped) || hasQuestionPhrase || /problem|question|reason|calculate|derive|differentiate/i.test(trimmed));
+        const isQuestionContent = endsWithQMark || isColonQuestion || hasQuestionPhrase || isCommandQuestion || NUMBERED_Q_RE.test(trimmed);
+        const isTrueOption = isOptionLabel && !isQuestionContent;
+
+        if (useQuestions && !isTrueOption) {
+            // Explicit Question Prefix like Q1, Question 5, Ques. 2
+            if (NUMBERED_Q_RE.test(trimmed)) return { type: 'question' };
+
+            // Ends with a Question Mark (under 50 words)
+            if (endsWithQMark && wordCount <= 50) return { type: 'question' };
+
+            // Numbered/sub-item format (e.g., "5. Give reasons", "6. Numerical problems:", "a. State Ohm's law", "(i) Define density")
+            if (hasQuestionPhrase && wordCount <= 45) return { type: 'question' };
+            if (isCommandQuestion) return { type: 'question' };
+            if (isColonQuestion) return { type: 'question' };
         }
 
         return { type: 'paragraph' };
@@ -196,6 +287,7 @@
             return `__SPECIAL_BLOCK_${specialBlocks.length - 1}__`;
         });
         specialProcessed = convertMarkdownTables(specialProcessed, specialBlocks);
+        specialProcessed = normalizeChatGptMath(specialProcessed);
 
         // Extract LaTeX first to protect it
         const latexBlocks = [];
@@ -207,32 +299,42 @@
         // Split by exact lines so the editor maps 1-to-1 perfectly
         const lines = processed.split('\n');
 
-        let html = lines.map(line => {
+        let html = lines.map((line, idx) => {
             const rawAttr = escapeAttr(line); // Store the EXACT original line for the inline editor
             
             let trimmed = line.trim();
-            if (!trimmed) return '<br>';
+            if (!trimmed) {
+                return '';
+            }
             if (/^-{3,}$/.test(trimmed)) return '<hr class="lesson-divider">';
 
             if (trimmed.startsWith('__SPECIAL_BLOCK_') && trimmed.endsWith('__') && !trimmed.includes(' ')) return trimmed;
 
             if (trimmed.startsWith('__LATEX_BLOCK_') && trimmed.endsWith('__') && !trimmed.includes(' ')) {
-                const idx = trimmed.match(/\d+/);
-                const block = idx ? latexBlocks[parseInt(idx[0])] : null;
+                const idxNum = trimmed.match(/\d+/);
+                const block = idxNum ? latexBlocks[parseInt(idxNum[0])] : null;
                 if (block && (block.startsWith('$$') || block.startsWith('\\['))) return trimmed;
             }
 
-            // Check for manual overrides
+            // Check for manual overrides (respecting detection toggles)
             let forceType = null;
             let cleanSeg = trimmed;
-            if (cleanSeg.startsWith('[H] ')) { forceType = 'heading'; cleanSeg = cleanSeg.slice(4); }
-            else if (cleanSeg.startsWith('[Q] ')) { forceType = 'question'; cleanSeg = cleanSeg.slice(4); }
-            else if (cleanSeg.startsWith('[T] ')) { forceType = 'paragraph'; cleanSeg = cleanSeg.slice(4); }
+            if (cleanSeg.startsWith('[H] ')) {
+                cleanSeg = cleanSeg.slice(4);
+                if (useHeadings) forceType = 'heading';
+            } else if (cleanSeg.startsWith('[Q] ')) {
+                cleanSeg = cleanSeg.slice(4);
+                if (useQuestions) forceType = 'question';
+            } else if (cleanSeg.startsWith('[T] ')) {
+                cleanSeg = cleanSeg.slice(4);
+                forceType = 'paragraph';
+            }
 
             // Answer labels and calculation working are always normal lesson content,
             // never auto-headings.
-            const answerLine = isAnswerLine(cleanSeg) || /__LATEX_BLOCK_\d+__/.test(cleanSeg);
-            const result = forceType ? { type: forceType } : (answerLine ? { type: 'answer' } : classifyLine(cleanSeg, useHeadings, useQuestions));
+            const answerLine = isAnswerLine(cleanSeg) || isCalculationLine(cleanSeg);
+            const calculationLabel = isCalculationLabel(cleanSeg);
+            const result = forceType ? { type: forceType } : (calculationLabel ? { type: 'calculation-label' } : (answerLine ? { type: 'answer' } : classifyLine(cleanSeg, useHeadings, useQuestions)));
             
             // Apply visual formatting ONLY to the display text, not the hidden data
             let displaySeg = (result.type === 'md-heading' ? result.text : cleanSeg);
@@ -250,6 +352,7 @@
             if (result.type === 'md-heading') return `<h${result.level} class="detected-heading" data-raw="${rawAttr}">${displaySeg}</h${result.level}>`;
             if (result.type === 'heading') return `<h2 class="detected-heading" data-raw="${rawAttr}">${displaySeg}</h2>`;
             if (result.type === 'question') return `<span class="detected-question" data-raw="${rawAttr}">${displaySeg}</span>`;
+            if (result.type === 'calculation-label') return `<p class="calculation-label" data-raw="${rawAttr}">${displaySeg}</p>`;
             if (result.type === 'answer') return `<p class="lesson-answer" data-raw="${rawAttr}">${displaySeg}</p>`;
             return `<p data-raw="${rawAttr}">${displaySeg}</p>`;
             
@@ -260,12 +363,29 @@
         return html;
     }
 
-    function renderLaTeX() {
-        if (typeof renderMathInElement === 'function' && dom.readerContent) {
-            renderMathInElement(dom.readerContent, {
-                delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }, { left: '\\[', right: '\\]', display: true }],
-                throwOnError: false
-            });
+    function renderLaTeX(retryCount = 0) {
+        const target = document.getElementById('reader-body-content') || dom.readerContent;
+        if (!target) return;
+        if (typeof renderMathInElement === 'function') {
+            try {
+                renderMathInElement(target, {
+                    delimiters: [
+                        { left: '$$', right: '$$', display: true },
+                        { left: '$', right: '$', display: false },
+                        { left: '\\(', right: '\\)', display: false },
+                        { left: '\\[', right: '\\]', display: true }
+                    ],
+                    ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'option'],
+                    throwOnError: false,
+                    strict: 'ignore'
+                });
+            } catch (err) {
+                console.warn('KaTeX auto-render error:', err);
+            }
+            return;
+        }
+        if (retryCount < 30) {
+            setTimeout(() => renderLaTeX(retryCount + 1), 200);
         }
     }
 

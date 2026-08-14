@@ -1,4 +1,4 @@
-const CACHE = 'studyflow-shell-v2';
+const CACHE = 'studyflow-shell-v5';
 const SHELL = ['./', './index.html', './css/styles.css', './css/themes.css', './js/utils.js', './js/storage.js', './js/sync.js', './js/parser.js', './js/search.js', './js/scroll.js', './js/tools.js', './js/zoom.js', './js/ui.js', './js/main.js', './manifest.webmanifest', './assets/icons/studyflow-icon.svg'];
 
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting())));
