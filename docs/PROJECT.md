@@ -12,7 +12,7 @@ StudyFlow Reader is a local-first, single-page reading and presentation studio d
    - In-memory tokenized full-text search engine with weighted relevance scoring and context snippet generation (`search.js`).
 2. **Local PC Folder Sync (`sync.js`)**:
    - Chromium File System Access API integration with 3-tier progressive fallbacks for Chrome, Edge, and Brave.
-   - Automatically synchronizes documents to local `.txt` and `.md` files on save.
+   - Imports new root-level `.txt` and `.md` files and writes saved lessons as `.txt`; it is not a two-way folder mirror.
 3. **Smart Parser & KaTeX Math Rendering (`parser.js`)**:
    - Markdown emphasis, custom formatting tokens (`[H]`, `[Q]`, `[T]`, `[[TABLE]]`, `[[QUIZ]]`), and rule-based auto-detection of exam questions and section headings.
    - Client-side LaTeX formula rendering (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`) via KaTeX.
@@ -28,5 +28,7 @@ StudyFlow Reader is a local-first, single-page reading and presentation studio d
 7. **Design Tokens & 11 Visual Themes**:
    - 11 themes across dark, light, comfort, and specialized palettes (AMOLED, True Black OLED, Minimal White, Glassmorphism, Warm Paper, Night Blue, Eye Comfort Green, Sepia, Dracula, Nord Arctic, Cyberpunk).
    - Fine-grained controls for page width, font family, font size, line spacing, paragraph gaps, brightness, and background blur.
+   - Offline lesson tools insert an overview heading, normalize text formatting, and add a practice-question template without using an AI service.
 8. **Offline PWA Architecture**:
-   - Installable Web App Manifest (`manifest.webmanifest`) and Service Worker (`sw.js`) application shell cache.
+   - Installable Web App Manifest (`manifest.webmanifest`) and Service Worker (`sw.js`) application shell cache when served through HTTPS or localhost.
+   - KaTeX, PDF.js, and Mammoth use CDNs on first load; exported HTML requires an online KaTeX request to render formulas.

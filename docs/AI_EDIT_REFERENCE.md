@@ -11,7 +11,7 @@ Paste this file into any AI chat before asking for a change. It provides the exa
 - **Cross-Module Invocations**: Reference other modules via `SF.<moduleName>.<method>()` at runtime inside function bodies.
 - **Script Load Order** (`index.html`, strictly preserved):
   `utils → storage → sync → parser → scroll → tools → zoom → search → ui → main`
-- **Zero Build Step**: Pure vanilla JavaScript (ES2022+), CSS custom properties, HTML5, and IndexedDB v8.
+- **Zero Build Step**: Pure vanilla JavaScript (ES2022+), CSS custom properties, HTML5, and IndexedDB v8. Use HTTPS or localhost to verify Service Worker and File System Access behavior.
 
 ---
 
@@ -62,7 +62,7 @@ studyflow/
 | Add or adjust appearance toolbar sliders/toggles | `js/tools.js` + `index.html` | `initToolsEvents()`, `saveGlobalSettings()`, `loadGlobalSettings()` |
 | Modify client-side search engine | `js/search.js` | `buildIndex()`, `query()`, `generateSnippet()` |
 | Adjust interactive whiteboard features | `js/ui.js` + `css/styles.css` | `initWhiteboard()`, canvas event handlers |
-| Modify export engines (PDF, Worksheet, HTML) | `js/ui.js` | `exportStandaloneHtml()`, `exportWorksheet()`, `exportPresentation()` |
+| Modify export engines (PDF, Worksheet, HTML) | `js/ui.js` | `exportDocument()`, `generateStandaloneHtml()` |
 | Adjust file imports (PDF, DOCX, Markdown, Text) | `js/ui.js` | `handleMultiFileImport()`, `extractTextFromDocx()`, `extractTextFromPdf()` |
 | Update teacher branding profile settings | `js/storage.js` + `js/ui.js` | `getBrandingProfile()`, `setBrandingProfile()`, `renderReaderBranding()` |
 
@@ -91,11 +91,12 @@ studyflow/
 ## 4. Key DOM Elements
 
 - **Screens**: `#setup-screen` (Library), `#editor-screen` (Editor), `#reading-screen` (Reader)
-- **Library Toolbar**: `#library-search`, `#new-doc-btn`, `#new-folder-btn`, `#import-multi-file-btn`, `#home-tools-btn`, `.lib-tab-btn`
+- **Library Toolbar**: `#library-search`, `#new-doc-btn`, `#new-folder-btn`, `#import-multi-file-input`, `#home-tools-btn`, `.lib-tab-btn`
 - **Editor Controls**: `#doc-title`, `#doc-class`, `#doc-subject`, `#doc-chapter`, `#doc-topic`, `#text-input`, `#save-doc-btn`, `#start-reading-btn`
 - **Reader Controls**: `#read-back-editor-btn`, `#classroom-mode-btn`, `#export-suite-btn`, `#whiteboard-toggle-btn`, `#scroll-play-btn`, `#scroll-speed`
 - **Appearance & Tools**: `#theme-select`, `#text-width`, `#brightness`, `#bg-blur`, `#font-size`, `#line-height`, `#para-space`, `#font-family`
 - **Whiteboard**: `#whiteboard-panel`, `#whiteboard-canvas`, `#whiteboard-color`, `#whiteboard-size`, `#whiteboard-eraser-btn`, `#whiteboard-clear-btn`
+- **Offline Lesson Tools**: `#lesson-overview-btn`, `#normalize-formatting-btn`, `#add-practice-template-btn`
 
 ---
 

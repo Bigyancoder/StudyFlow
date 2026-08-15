@@ -1,4 +1,6 @@
-# Prompts
+# Prompts (Historical Archive)
+
+> These prompts describe the completed migration workflow. They do not define the current feature set, release status, or maintenance instructions.
 
 This migration was carried out as a three-phase workflow, driven by the
 following prompts from the project owner.

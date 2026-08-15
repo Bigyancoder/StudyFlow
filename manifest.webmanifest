@@ -1,7 +1,7 @@
 {
   "name": "StudyFlow Reader",
   "short_name": "StudyFlow",
-  "description": "Offline-first classroom reading and lesson workspace.",
+  "description": "Local-first classroom reading and lesson workspace.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0b0f19",

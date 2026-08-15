@@ -1,8 +1,17 @@
-# AI Rules — Migration Constraints
+# AI Maintenance Rules and Migration Archive
+
+## Current maintenance rules
+
+- Preserve the classic-script `window.SF` architecture and existing user data unless a change explicitly requires a migration.
+- Keep changes scoped, validate affected flows, and update the relevant public and technical documentation in the same release.
+- Do not claim an external integration, offline guarantee, browser capability, or export behavior that the implementation does not provide.
+- Treat `MIGRATION_PLAN.md` and `PROMPTS.md` as historical records, not as current release instructions.
+
+## Historical migration constraints
 
 These are the constraints this migration was performed under (source: the
 project owner's migration brief). Recorded here so future contributors
-understand why the code looks the way it does.
+understand the initial modularization decisions.
 
 1. **Analyze completely before writing code.** Every function, variable,
    event listener, dependency, and storage mechanism in the source project

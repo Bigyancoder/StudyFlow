@@ -20,3 +20,9 @@ This document tracks historical legacy quirks from the initial migration alongsi
    - **Resolution**: `placeImageMarker` maps drop coordinates accurately to raw line keys using `data-raw` attribute anchors.
 7. **Brightness Setting Persistence**:
    - **Resolution**: Serialized and restored on page load across all user sessions.
+8. **Home / Library Grid Overflow**:
+   - **Resolution**: The Library container no longer flex-shrinks beneath its content grid, allowing the existing scrollable Library screen to contain both small and large collections.
+9. **First-Run and Corrupt Local Storage Recovery**:
+   - **Resolution**: Demo seeding completes before the first Library render, malformed session/settings/highlights data falls back safely, and IndexedDB startup failures show an in-app error state.
+10. **Backup Branding Applied Before Confirmation**:
+   - **Resolution**: Branding is restored only after the user confirms the replacement and the item restore completes.

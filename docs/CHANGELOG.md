@@ -4,6 +4,21 @@ All notable changes to the StudyFlow Reader project are documented in this file.
 
 ---
 
+## [3.0.1] — 2026-08-15 — Production Readiness
+
+### Fixed
+- Prevented the Home/Library container from shrinking beneath its card grid; larger libraries now remain inside the container and scroll through the Library screen.
+- Completed first-run demo seeding before the first Library render.
+- Added safe recovery for malformed saved session, settings, and highlights data, plus a visible local-storage startup failure state.
+- Moved backup branding restoration behind confirmation and removed duplicate whiteboard toggle wiring.
+
+### Changed
+- Replaced misleading Gemini AI branding with deterministic offline lesson tools and made text-format normalization perform a real transformation.
+- Corrected the shareable HTML export wording: styles and quizzes are embedded, while KaTeX formula rendering uses an online CDN request.
+- Added GitHub release metadata and aligned public/technical documentation with current browser, offline, sync, and export behavior.
+
+---
+
 ## [3.0.0] — 2026-08-15 — Production Release (Teacher Studio)
 
 ### Added

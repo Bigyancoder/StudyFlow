@@ -12,9 +12,9 @@
 |---|---|---|
 | **Classroom Delivery** | Slide decks (PowerPoint/Keynote) require tedious slide formatting; documents (Google Docs/Word) scroll jerkily while lecturing. | Teleprompter-style continuous auto-scroller with adjustable speed, live laser pointer, section jumper, and draggable classroom clock. |
 | **Lesson Organization** | Flat folders or chaotic file lists with no educational context. | Structured taxonomy: Class/Grade, Subject, Chapter, Topic, Date, and Starred Favorites with one-click filtering. |
-| **Material Distribution** | Exporting requires separate word processors, math plugins, and layout tools. | Instant 1-click export to: (1) Formatted PDF notes, (2) Printable Student Worksheets (with exam blanks & student headers), (3) Classroom Slides, and (4) Standalone Single-File HTML. |
+| **Material Distribution** | Exporting requires separate word processors, math plugins, and layout tools. | Instant export to formatted PDF notes, printable student worksheets, classroom presentation mode, raw text, backups, and shareable HTML. |
 | **Math & Diagramming** | Heavy servers or complicated LaTeX toolchains. | Client-side LaTeX math rendering via KaTeX, inline shape-masked images, auto-detected tables, and a live persistent lesson whiteboard. |
-| **Offline Reliability** | Cloud-dependent apps fail in classrooms with intermittent Wi-Fi. | 100% offline-first architecture with IndexedDB (v8), Service Worker caching, and File System Access API mirroring. |
+| **Local Reliability** | Cloud-dependent apps fail in classrooms with intermittent Wi-Fi. | Local IndexedDB storage and Service Worker caching; CDN-based PDF/DOCX/math resources require an initial online load, and folder linking requires a secure Chromium context. |
 
 ---
 
@@ -35,7 +35,7 @@
   - Generates institutional branding header (School Name, Logo, Teacher Name, Class).
   - Injects formal student metadata fields (`Student Name`, `Roll No`, `Date`).
   - Formats quizzes with answer blanks and MCQ radio boxes, hiding answers during student examination.
-- **Standalone Portable HTML**: Generates a self-contained single `.html` document bundling KaTeX scripts, responsive styles, and interactive quiz logic so teachers can distribute lessons via WhatsApp or Google Drive that students can open completely offline.
+- **Shareable HTML**: Generates a single `.html` document with embedded styles and interactive quiz logic. KaTeX formula rendering is loaded from a CDN when the recipient is online.
 
 ### 4. Robust Storage Layer (`storage.js`)
 - **IndexedDB v8**: Indexed by `parentId`, `classLevel`, `subject`, `isFavorite`, and `lastAccessedAt`.

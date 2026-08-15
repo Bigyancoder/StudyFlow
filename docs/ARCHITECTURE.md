@@ -6,6 +6,8 @@
 studyflow/
 ├── index.html              # Core single-page interface & dialog overlays
 ├── README.md               # Public repository manual & guide
+├── LICENSE                 # MIT license
+├── .gitignore              # Local/editor/generated-file exclusions
 ├── manifest.webmanifest    # PWA configuration
 ├── sw.js                   # Service Worker offline caching engine
 ├── css/
@@ -44,7 +46,8 @@ Each JavaScript file is an Immediately Invoked Function Expression (IIFE) that a
 ```
 
 ### Architectural Rationale
-- **`file://` & Offline Compatibility**: Native ES modules (`import`/`export`) are blocked by CORS policies when opened directly via the `file://` protocol in Chromium browsers. The classic script IIFE pattern enables instant, zero-build double-click execution directly from local storage.
+- **Zero-build compatibility**: Native ES modules (`import`/`export`) are blocked by CORS policies when opened directly via the `file://` protocol in Chromium browsers. The classic script IIFE pattern permits basic local opening without a bundler.
+- **Secure-origin features**: Service Workers and the File System Access API require `https://` or `localhost`; `file://` is therefore not a full-PWA runtime.
 - **Encapsulation**: Prevents unintended global pollution while maintaining clear module boundaries.
 
 ---
@@ -75,7 +78,7 @@ utils.js → storage.js → sync.js → parser.js → scroll.js
 `main.js` initiates the boot cycle:
 1. Registers the Service Worker (`sw.js`).
 2. Initializes DOM references (`initDom`).
-3. Opens the IndexedDB database (`openDatabase`).
+3. Opens the IndexedDB database and completes first-run demo seeding before the Library renders.
 4. Restores session state, branding profile, and user settings.
 5. Binds event listeners across all modules and presents the active view.
 
@@ -85,4 +88,8 @@ utils.js → storage.js → sync.js → parser.js → scroll.js
 
 - **`items` Store**: Primary document and folder storage. Indexes: `parentId`, `classLevel`, `subject`, `isFavorite`, `lastAccessedAt`.
 - **`settings` Store**: Key-value storage for linked file system handles (`fs_handle`), custom wallpaper backgrounds (`custom_bg`), and teacher branding profiles (`branding_profile`).
-- **`localStorage` Layer**: Ultra-fast synchronous access for reading scroll positions (`getDocProgress`), inline highlights (`getHighlights`), and active session routing (`loadSessionState`).
+- **`localStorage` Layer**: Ultra-fast synchronous access for reading scroll positions (`getDocProgress`), inline highlights (`getHighlights`), and active session routing (`loadSessionState`). Corrupt JSON values fall back safely rather than preventing startup.
+
+## 7. External Dependencies and Offline Scope
+
+KaTeX, PDF.js, and Mammoth are loaded from CDNs. Their initial use requires network access; the Service Worker can cache successfully fetched resources for later requests. Generated shareable HTML embeds its own styles and quiz behavior but still requests KaTeX from a CDN for formula rendering.

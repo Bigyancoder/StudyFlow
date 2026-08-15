@@ -1,4 +1,6 @@
-# Migration Plan
+# Migration Plan (Historical Archive)
+
+> This document records the completed 2.0 modularization. It is not the current release checklist; use `README.md`, `ARCHITECTURE.md`, and `AI_EDIT_REFERENCE.md` for current behavior and maintenance guidance.
 
 ## Goal
 Reorganize the single-file `app.js` / `styles.css` / `index.html` project
@@ -49,6 +51,6 @@ assets/{icons,images,fonts}/
 - [x] No CSS selector or custom property renamed or removed.
 - [x] No HTML `id`/`class` renamed, added, or removed.
 - [x] `index.html` script/link paths point at the new file locations.
-- [x] Known pre-existing bugs/dead code (`BUG_REPORT.md`) preserved, not fixed.
+- [x] Historical migration state captured. Later maintenance releases may fix defects and update `BUG_REPORT.md` and `CHANGELOG.md` independently.
 - [x] Runnable by double-clicking `index.html` — no build step, no server,
       no ES-module CORS restriction.
