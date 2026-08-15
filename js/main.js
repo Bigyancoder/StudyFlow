@@ -6,10 +6,22 @@
             navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Offline support could not start:', error));
         }
         SF.utils.initDom();
-        SF.storage.openDatabase().then((database) => {
-            SF.utils.state.db = database;
-            initApp();
-        });
+        SF.storage.openDatabase()
+            .then(async (database) => {
+                SF.utils.state.db = database;
+                await initApp();
+            })
+            .catch(error => {
+                console.error('StudyFlow could not open its local library:', error);
+                const { dom } = SF.utils;
+                if (dom.libraryList) {
+                    dom.libraryList.innerHTML = '';
+                    const notice = document.createElement('div');
+                    notice.className = 'empty-state';
+                    notice.textContent = 'StudyFlow could not open local storage. Check browser storage permissions, then reload the app.';
+                    dom.libraryList.appendChild(notice);
+                }
+            });
     });
 
     async function initApp() {

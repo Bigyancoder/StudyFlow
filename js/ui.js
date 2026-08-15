@@ -869,9 +869,9 @@
             const raw = await file.text();
             const data = JSON.parse(raw);
             if (!data || !Array.isArray(data.items)) throw new Error('Invalid StudyFlow backup JSON file.');
-            if (data.branding) setBrandingProfile(data.branding);
             if (!confirm(`Restore ${data.items.length} items from this backup? This will replace your current library.`)) return;
             await replaceAllItems(data.items);
+            if (data.branding) await setBrandingProfile(data.branding);
             loadLibrary();
             showToast('Library restored successfully!');
         } catch (err) {
@@ -2925,16 +2925,8 @@
             };
         });
 
-        // Reader header buttons
-        const handleWhiteboardToggle = () => {
-            const wb = document.getElementById('whiteboard-panel');
-            if (wb) {
-                wb.classList.toggle('active');
-                if (wb.classList.contains('active')) initWhiteboard();
-            }
-        };
-        bind('whiteboard-toggle-btn', el => { el.onclick = handleWhiteboardToggle; });
-        bind('toggle-whiteboard-btn', el => { el.onclick = handleWhiteboardToggle; });
+        // Reader header button shares the established whiteboard lifecycle.
+        bind('toggle-whiteboard-btn', el => { el.onclick = () => toggleWhiteboard(); });
 
         bind('toggle-focus-btn', el => {
             el.onclick = () => {
@@ -2943,37 +2935,51 @@
             };
         });
 
-        // Quick AI Actions in Reader
-        bind('ai-summarize-doc', el => {
-            el.onclick = async () => {
+        // Quick offline lesson tools in Reader
+        bind('lesson-overview-btn', el => {
+            el.onclick = () => {
                 if (!dom.textInput || !dom.textInput.value.trim()) return;
-                showToast('Summarizing lesson...');
+                if (dom.textInput.value.trimStart().startsWith('## Lesson Overview')) {
+                    showToast('Lesson overview heading already exists');
+                    return;
+                }
                 recordHistory(dom.textInput.value, true);
-                dom.textInput.value = '## Lesson Summary\n' + dom.textInput.value;
+                dom.textInput.value = '## Lesson Overview\n\n' + dom.textInput.value;
                 recordHistory(dom.textInput.value, true);
                 saveDocument(true);
                 updateReaderContent();
-                showToast('Summary generated');
+                showToast('Lesson overview heading added');
             };
         });
-        bind('ai-fix-doc', el => {
-            el.onclick = async () => {
+        bind('normalize-formatting-btn', el => {
+            el.onclick = () => {
                 if (!dom.textInput || !dom.textInput.value.trim()) return;
+                const normalized = dom.textInput.value
+                    .replace(/\r\n?/g, '\n')
+                    .split('\n').map(line => line.trimEnd()).join('\n')
+                    .replace(/\n{3,}/g, '\n\n')
+                    .trim();
+                if (normalized === dom.textInput.value) {
+                    showToast('Text formatting is already normalized');
+                    return;
+                }
+                recordHistory(dom.textInput.value, true);
+                dom.textInput.value = normalized;
                 recordHistory(dom.textInput.value, true);
                 saveDocument(true);
                 updateReaderContent();
                 showToast('Formatting normalized');
             };
         });
-        bind('ai-generate-q', el => {
-            el.onclick = async () => {
+        bind('add-practice-template-btn', el => {
+            el.onclick = () => {
                 if (!dom.textInput || !dom.textInput.value.trim()) return;
                 recordHistory(dom.textInput.value, true);
                 dom.textInput.value = dom.textInput.value + '\n\n[[QUIZ]]\nQ: Explain the primary principle covered in this lesson.\nA) State definition clearly\nB) Verify with formula\nA: A) State definition clearly\n[[/QUIZ]]\n';
                 recordHistory(dom.textInput.value, true);
                 saveDocument(true);
                 updateReaderContent();
-                showToast('Practice question added');
+                showToast('Practice question template added');
             };
         });
 

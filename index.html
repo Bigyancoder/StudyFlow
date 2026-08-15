@@ -237,7 +237,7 @@
                 <button class="tab-btn" data-tab="outline" role="tab">Outline</button>
                 <button class="tab-btn" data-tab="highlights" role="tab">Quotes</button>
                 <button class="tab-btn" data-tab="tools" role="tab">Tools</button>
-                <button class="tab-btn" data-tab="ai" role="tab" style="color: #a855f7; font-weight: 800;">✨ AI</button>
+                <button class="tab-btn" data-tab="lesson-tools" role="tab" style="color: #a855f7; font-weight: 800;">✨ Lesson tools</button>
             </div>
 
             <div class="tab-content">
@@ -321,14 +321,14 @@
                     <div class="toggle-container"><label class="toggle-switch"><input type="checkbox" id="clock-24h-toggle" checked><span class="toggle-slider"></span></label><span>24-hour clock</span></div>
                 </div>
 
-                <div class="tab-pane" id="tab-ai" role="tabpanel">
+                <div class="tab-pane" id="tab-lesson-tools" role="tabpanel">
                     <div class="control-group">
-                        <label style="color: #a855f7; font-size: 1.1rem;">🤖 Gemini AI Assistant</label>
-                        <p style="font-size: 0.85rem; opacity: 0.8; margin-bottom: 15px; line-height: 1.4;">Highlight text to edit it, or run document-wide assistance.</p>
+                        <label style="color: #a855f7; font-size: 1.1rem;">✨ Offline lesson tools</label>
+                        <p style="font-size: 0.85rem; opacity: 0.8; margin-bottom: 15px; line-height: 1.4;">Quick local editing helpers. These tools do not use an AI service or send lesson content anywhere.</p>
                         
-                        <button id="ai-summarize-doc" class="btn secondary-btn" style="width: 100%; margin-bottom: 10px; border-color: #a855f7; color: #a855f7;">Summarize Lesson</button>
-                        <button id="ai-fix-doc" class="btn secondary-btn" style="width: 100%; margin-bottom: 10px;">Fix Formatting & Grammar</button>
-                        <button id="ai-generate-q" class="btn secondary-btn" style="width: 100%; margin-bottom: 15px;">Generate Practice Questions</button>
+                        <button id="lesson-overview-btn" class="btn secondary-btn" style="width: 100%; margin-bottom: 10px; border-color: #a855f7; color: #a855f7;">Insert Lesson Overview Heading</button>
+                        <button id="normalize-formatting-btn" class="btn secondary-btn" style="width: 100%; margin-bottom: 10px;">Normalize Text Formatting</button>
+                        <button id="add-practice-template-btn" class="btn secondary-btn" style="width: 100%; margin-bottom: 15px;">Add Practice Question Template</button>
                     </div>
                 </div>
             </div>
@@ -490,8 +490,8 @@
                 <div class="export-option-card" id="export-standalone-html-btn">
                     <div class="export-option-icon">🌐</div>
                     <div class="export-option-text">
-                        <h4>Shareable Standalone HTML</h4>
-                        <p>Self-contained single file with embedded styles & math. Students can open it anywhere offline on phones or laptops.</p>
+                        <h4>Shareable HTML</h4>
+                        <p>Single file with embedded styles and interactive quizzes. Formula rendering loads KaTeX when the recipient is online.</p>
                     </div>
                 </div>
 

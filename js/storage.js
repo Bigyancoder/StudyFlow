@@ -67,16 +67,16 @@
             };
             request.onsuccess = async (e) => {
                 const db = e.target.result;
-                // Auto seed demo lessons if database is fresh and completely empty
+                // Seed a fresh library before the application performs its first render.
                 try {
                     const tx = db.transaction(['items'], 'readonly');
                     const store = tx.objectStore('items');
                     const countReq = store.count();
-                    countReq.onsuccess = async () => {
-                        if (countReq.result === 0) {
-                            await seedDemoLessonsDirect(db);
-                        }
-                    };
+                    const itemCount = await new Promise((resolve, reject) => {
+                        countReq.onsuccess = () => resolve(countReq.result);
+                        countReq.onerror = () => reject(countReq.error);
+                    });
+                    if (itemCount === 0) await seedDemoLessonsDirect(db);
                 } catch (err) {
                     console.warn('Auto-seed check skipped:', err);
                 }
@@ -311,9 +311,19 @@
         return merged;
     }
 
+    function parseLocalJson(key, fallback) {
+        try {
+            const raw = localStorage.getItem(key);
+            return raw ? JSON.parse(raw) : fallback;
+        } catch (e) {
+            return fallback;
+        }
+    }
+
     // --- Highlights (per document, localStorage) ---
     function getHighlights(docId) {
-        return JSON.parse(localStorage.getItem(`hl_${docId}`) || '[]');
+        const highlights = parseLocalJson(`hl_${docId}`, []);
+        return Array.isArray(highlights) ? highlights : [];
     }
 
     function setHighlights(docId, list) {
@@ -341,17 +351,20 @@
 
     function loadSessionState() {
         const savedFolderRaw = localStorage.getItem('studyflow_current_folder');
-        const folder = savedFolderRaw ? (savedFolderRaw === 'root' ? 'root' : parseInt(savedFolderRaw, 10)) : undefined;
-        const savedPath = localStorage.getItem('studyflow_folder_path');
-        const path = savedPath ? JSON.parse(savedPath) : undefined;
+        const parsedFolder = savedFolderRaw && savedFolderRaw !== 'root' ? parseInt(savedFolderRaw, 10) : undefined;
+        const folder = savedFolderRaw === 'root' ? 'root' : (Number.isNaN(parsedFolder) ? undefined : parsedFolder);
+        const savedPath = parseLocalJson('studyflow_folder_path', undefined);
+        const path = Array.isArray(savedPath) ? savedPath : undefined;
         const docId = localStorage.getItem('studyflow_current_doc_id');
-        const screen = localStorage.getItem('studyflow_active_screen') || 'library';
+        const savedScreen = localStorage.getItem('studyflow_active_screen');
+        const screen = ['library', 'editor', 'reading'].includes(savedScreen) ? savedScreen : 'library';
         return { folder, path, docId, screen };
     }
 
     // --- Global appearance/tool settings (localStorage) ---
     function getGlobalSettings() {
-        return JSON.parse(localStorage.getItem('studyflow_final_settings') || '{}');
+        const settings = parseLocalJson('studyflow_final_settings', {});
+        return settings && typeof settings === 'object' && !Array.isArray(settings) ? settings : {};
     }
 
     function setGlobalSettings(settings) {
