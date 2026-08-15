@@ -5,12 +5,22 @@
     function initZoomEvents() {
         window.addEventListener('wheel', (e) => {
             if (e.ctrlKey) {
+                // Only zoom if on reading or editor screen
+                if (!dom.screens || (!dom.screens.reading?.classList.contains('active') && !dom.screens.editor?.classList.contains('active'))) {
+                    return;
+                }
                 e.preventDefault();
-                let newSize = Math.max(12, Math.min(200, parseInt(getComputedStyle(dom.root).getPropertyValue('--font-size')) + (e.deltaY > 0 ? -2 : 2)));
+                const rawFontSize = parseInt(getComputedStyle(dom.root).getPropertyValue('--font-size'), 10);
+                const currentSize = isNaN(rawFontSize) ? 22 : rawFontSize;
+                const newSize = Math.max(12, Math.min(200, currentSize + (e.deltaY > 0 ? -2 : 2)));
                 dom.root.style.setProperty('--font-size', newSize + 'px');
-                document.getElementById('font-size').value = newSize;
-                document.getElementById('font-size-val').textContent = newSize + 'px';
-                SF.tools.saveGlobalSettings();
+                const fsInput = document.getElementById('font-size');
+                const fsVal = document.getElementById('font-size-val');
+                if (fsInput) fsInput.value = newSize;
+                if (fsVal) fsVal.textContent = newSize + 'px';
+                if (SF.tools && typeof SF.tools.saveGlobalSettings === 'function') {
+                    SF.tools.saveGlobalSettings();
+                }
             }
         }, { passive: false });
     }

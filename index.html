@@ -2,7 +2,7 @@
 <html lang="en" data-theme="amoled">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#080c14" media="(prefers-color-scheme: dark)">
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -142,10 +142,10 @@
 
             <!-- Editor Quick Metadata Strip -->
             <div class="editor-meta-strip">
-                <input type="text" id="doc-class" class="editor-meta-input" placeholder="Class / Grade (e.g. Class 9)">
-                <input type="text" id="doc-subject" class="editor-meta-input" placeholder="Subject (e.g. Physics)">
-                <input type="text" id="doc-chapter" class="editor-meta-input" placeholder="Chapter (e.g. Chapter 5: Optics)">
-                <input type="text" id="doc-topic" class="editor-meta-input" placeholder="Topic (e.g. Mirror Formula)">
+                <input type="text" id="doc-class" class="editor-meta-input" placeholder="Class / Grade (e.g. Class 9)" aria-label="Class or Grade">
+                <input type="text" id="doc-subject" class="editor-meta-input" placeholder="Subject (e.g. Physics)" aria-label="Subject">
+                <input type="text" id="doc-chapter" class="editor-meta-input" placeholder="Chapter (e.g. Chapter 5: Optics)" aria-label="Chapter">
+                <input type="text" id="doc-topic" class="editor-meta-input" placeholder="Topic (e.g. Mirror Formula)" aria-label="Topic">
             </div>
 
             <div class="input-area" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
@@ -159,7 +159,8 @@
                     <button type="button" id="insert-quiz-btn" title="Insert an offline quiz question">Quiz</button>
                     <button type="button" id="insert-math-btn" title="Insert LaTeX Formula">Math (\(x\))</button>
                 </div>
-                <textarea id="text-input" placeholder="Paste lesson notes, exam questions, or markdown text here..."></textarea>
+                <div id="visual-editor-container" class="visual-editor-container" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Lesson content editor"></div>
+                <textarea id="text-input" placeholder="Paste lesson notes, exam questions, or markdown text here..." aria-label="Lesson content editor" style="display: none;"></textarea>
                 <div class="file-upload-wrapper" style="margin-top: 15px; display: flex; gap: 10px; flex-wrap: wrap;">
                     <input type="file" id="file-input" accept=".txt,.md,.markdown,.docx,.pdf,text/plain,text/markdown" style="display:none;">
                     <input type="file" id="editor-image-input" accept="image/*" style="display:none;">
@@ -263,15 +264,15 @@
                             </optgroup>
                         </select>
                     </div>
-                    <div class="slider-container"><label>Page Width: <span id="width-val">820px</span></label><input type="range" id="text-width" min="400" max="1600" value="820" step="50"></div>
-                    <div class="slider-container"><label>Brightness</label><input type="range" id="brightness" min="20" max="100" value="100"></div>
-                    <div class="slider-container"><label>Background Blur: <span id="blur-val">0px</span></label><input type="range" id="bg-blur" min="0" max="50" value="0"></div>
+                    <div class="slider-container"><label>Page Width: <span id="width-val">820px</span></label><input type="range" id="text-width" min="400" max="1600" value="820" step="50" aria-label="Page width"></div>
+                    <div class="slider-container"><label>Brightness</label><input type="range" id="brightness" min="20" max="100" value="100" aria-label="Brightness"></div>
+                    <div class="slider-container"><label>Background Blur: <span id="blur-val">0px</span></label><input type="range" id="bg-blur" min="0" max="50" value="0" aria-label="Background blur"></div>
                     <div class="control-group">
                         <label>Custom Colors</label>
                         <div class="flex-row" style="gap: 8px; margin-top: 5px; display: flex;">
-                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Headings</label><input type="color" id="heading-color-picker" value="#3b82f6" title="Heading color" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
-                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Questions</label><input type="color" id="question-color-picker" value="#3b82f6" title="Question color" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
-                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Paragraphs</label><input type="color" id="para-color-picker" value="#e2e8f0" title="Paragraph text color" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
+                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Headings</label><input type="color" id="heading-color-picker" value="#3b82f6" title="Heading color" aria-label="Heading color" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
+                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Questions</label><input type="color" id="question-color-picker" value="#3b82f6" title="Question color" aria-label="Question color" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
+                            <div style="flex:1; display:flex; flex-direction:column; gap:5px;"><label style="font-size:0.7rem; opacity:0.7;">Paragraphs</label><input type="color" id="para-color-picker" value="#e2e8f0" title="Paragraph text color" aria-label="Paragraph text color" style="width:100%; height:35px; border:1px solid var(--glass-border); border-radius:6px; cursor:pointer; background:transparent;"></div>
                         </div>
                     </div>
                 </div>
@@ -288,7 +289,7 @@
                         <label>Images in notes</label>
                         <button id="add-image-url-btn" class="btn secondary-btn" style="width:100%; margin-bottom:10px;">Add image from URL</button>
                         <p class="image-help">Drag an image or image link from a website into the reading page. Click an inserted image, then use these controls.</p>
-                        <div class="slider-container"><label>Image width: <span id="image-width-val">420px</span></label><input type="range" id="image-width" min="120" max="1000" value="420" step="10"></div>
+                        <div class="slider-container"><label>Image width: <span id="image-width-val">420px</span></label><input type="range" id="image-width" min="120" max="1000" value="420" step="10" aria-label="Image width"></div>
                         <label for="image-shape">Image shape</label>
                         <select id="image-shape"><option value="rounded">Rounded</option><option value="square">Square / Rectangle</option><option value="circle">Circle</option><option value="hexagon">Hexagon</option><option value="star">Star</option><option value="transparent">Transparent</option><option value="emoji">Emoji / Sticker</option></select>
                     </div>
@@ -310,9 +311,9 @@
                     <div class="control-group">
                         <label>Typography</label>
                         <select id="font-family" style="margin-bottom: 15px;"><option value="system-ui, -apple-system, sans-serif">Modern System (Sans)</option><option value="Georgia, 'Times New Roman', serif">Classic Academic (Serif)</option><option value="'Courier New', Courier, monospace">Typewriter (Mono)</option><option value="'Comic Sans MS', 'Chalkboard SE', cursive, sans-serif">Dyslexia Friendly</option></select>
-                        <div class="slider-container"><label>Font Size: <span id="font-size-val">22px</span></label><input type="range" id="font-size" min="12" max="200" value="22"></div>
-                        <div class="slider-container"><label>Line Spacing: <span id="line-height-val">1.65</span></label><input type="range" id="line-height" min="10" max="40" value="16"></div>
-                        <div class="slider-container"><label>Paragraph Gap: <span id="para-space-val">18px</span></label><input type="range" id="para-space" min="0" max="100" value="18"></div>
+                        <div class="slider-container"><label>Font Size: <span id="font-size-val">22px</span></label><input type="range" id="font-size" min="12" max="200" value="22" aria-label="Font size"></div>
+                        <div class="slider-container"><label>Line Spacing: <span id="line-height-val">1.65</span></label><input type="range" id="line-height" min="10" max="40" value="16" aria-label="Line spacing"></div>
+                        <div class="slider-container"><label>Paragraph Gap: <span id="para-space-val">18px</span></label><input type="range" id="para-space" min="0" max="100" value="18" aria-label="Paragraph spacing"></div>
                     </div>
                     <hr style="opacity: 0.1; margin: 20px 0; border: none; border-top: 1px solid var(--text-color);">
                     <div class="toggle-container"><label class="toggle-switch"><input type="checkbox" id="ruler-toggle"><span class="toggle-slider"></span></label><span>Reading Ruler</span></div>

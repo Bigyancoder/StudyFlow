@@ -12,9 +12,6 @@
         };
         dom.libraryList = document.getElementById('library-list');
         dom.breadcrumbContainer = document.getElementById('library-breadcrumb');
-        dom.backBtn = document.getElementById('lib-back-btn');
-        dom.homeBtn = document.getElementById('lib-home-btn');
-        dom.homeBgUpload = document.getElementById('home-bg-upload');
         dom.textInput = document.getElementById('text-input');
         dom.docTitleInput = document.getElementById('doc-title');
         dom.readerContent = document.getElementById('reader-content');

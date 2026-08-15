@@ -1,28 +1,32 @@
-# StudyFlow Reader — Project Overview
+# StudyFlow Reader 3.0 — Project Overview
 
-StudyFlow Reader is a fully offline, single-page reading studio for long-form
-text, notes, and AI-generated responses. It combines a document library, a
-teleprompter-style auto-scroller, and deep visual customization into one
-self-contained app that runs by opening `index.html` — no build step, no
-server, no dependencies beyond the KaTeX CDN for math rendering.
+StudyFlow Reader is a local-first, single-page reading and presentation studio designed for teachers, students, and long-form learners. It combines a structured lesson library, an interactive text-to-HTML parser with KaTeX math rendering, an auto-scrolling teleprompter, a live interactive whiteboard, and a multi-format export suite into a zero-build client application that runs directly from `index.html` or as an installable PWA.
 
-## What it does
-- Stores documents and folders locally in IndexedDB (`StudyFlowDB`, v7).
-- Optionally mirrors documents to a real folder on disk via the File System
-  Access API ("Sync PC Folder").
-- Parses pasted/imported text into styled HTML: auto-detected headings,
-  auto-detected questions, Markdown-style emphasis, and LaTeX math blocks
-  (rendered client-side with KaTeX).
-- Auto-scrolls the reading pane at an adjustable speed (teleprompter mode).
-- Lets the reader save text selections as "Quotes" (highlights) that persist
-  per document and can be jumped back to from a sidebar list.
-- Offers seven visual themes plus fine-grained controls for width, font,
-  line-height, paragraph spacing, brightness, background blur, and custom
-  heading/paragraph colors — all persisted across sessions.
-- Ships full keyboard shortcuts (Space, Arrow Up/Down, F, Esc, Ctrl+Wheel).
+---
 
-## Who this doc set is for
-This `docs/` folder was introduced during the modular migration described in
-`MIGRATION_PLAN.md`. It did not exist in the original single-file version of
-the app. See `ARCHITECTURE.md` for how the code is now organized, and
-`FEATURE_REGISTRY.md` for exactly which module owns which feature.
+## Core Capabilities
+
+1. **Structured Lesson Library (IndexedDB v8)**:
+   - Educational taxonomy organizing materials by Class/Grade, Subject, Chapter, and Topic.
+   - Folder hierarchy with breadcrumb navigation, favorites, and recent history tracking.
+   - In-memory tokenized full-text search engine with weighted relevance scoring and context snippet generation (`search.js`).
+2. **Local PC Folder Sync (`sync.js`)**:
+   - Chromium File System Access API integration with 3-tier progressive fallbacks for Chrome, Edge, and Brave.
+   - Automatically synchronizes documents to local `.txt` and `.md` files on save.
+3. **Smart Parser & KaTeX Math Rendering (`parser.js`)**:
+   - Markdown emphasis, custom formatting tokens (`[H]`, `[Q]`, `[T]`, `[[TABLE]]`, `[[QUIZ]]`), and rule-based auto-detection of exam questions and section headings.
+   - Client-side LaTeX formula rendering (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`) via KaTeX.
+4. **Reader Image Studio**:
+   - Inline image placement with drag-and-drop repositioning between paragraphs, clipboard paste (`Ctrl+V`), and geometric shape masks (rounded, square, circle, hexagon, star, transparent, emoji).
+5. **Classroom Presentation & Teaching Tools**:
+   - Presentation mode (`P`), draggable classroom clock (12h/24h toggle), reading ruler, and distraction-free Focus Mode.
+   - Live persistent canvas whiteboard (`whiteboard-panel`) with drawing tools and eraser.
+6. **Multi-Format Export & Import**:
+   - Standalone single-file HTML export with embedded styles and KaTeX equations for offline sharing.
+   - Printable student worksheets and PDF notes via `@media print`.
+   - Client-side document extraction for `.txt`, `.md`, `.docx` (via Mammoth.js), and `.pdf` (via PDF.js).
+7. **Design Tokens & 11 Visual Themes**:
+   - 11 themes across dark, light, comfort, and specialized palettes (AMOLED, True Black OLED, Minimal White, Glassmorphism, Warm Paper, Night Blue, Eye Comfort Green, Sepia, Dracula, Nord Arctic, Cyberpunk).
+   - Fine-grained controls for page width, font family, font size, line spacing, paragraph gaps, brightness, and background blur.
+8. **Offline PWA Architecture**:
+   - Installable Web App Manifest (`manifest.webmanifest`) and Service Worker (`sw.js`) application shell cache.

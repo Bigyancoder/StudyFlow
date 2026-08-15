@@ -9,6 +9,7 @@
             theme: document.getElementById('theme-select') ? document.getElementById('theme-select').value : 'amoled',
             width: document.getElementById('text-width') ? document.getElementById('text-width').value : 820,
             blur: document.getElementById('bg-blur') ? document.getElementById('bg-blur').value : 0,
+            brightness: document.getElementById('brightness') ? document.getElementById('brightness').value : 100,
             speed: state.scrollSpeed,
             hColor: document.getElementById('heading-color-picker') ? document.getElementById('heading-color-picker').value : '#3b82f6',
             qColor: document.getElementById('question-color-picker') ? document.getElementById('question-color-picker').value : '#3b82f6',
@@ -46,6 +47,14 @@
             if (bInput) bInput.value = s.blur;
             const bVal = document.getElementById('blur-val');
             if (bVal) bVal.textContent = s.blur + 'px';
+        }
+        if (s.brightness !== undefined && s.brightness !== null) {
+            const bValNum = parseFloat(s.brightness) / 100;
+            dom.root.style.setProperty('--brightness', String(bValNum));
+            const brInput = document.getElementById('brightness');
+            if (brInput) brInput.value = s.brightness;
+            const brVal = document.getElementById('brightness-val');
+            if (brVal) brVal.textContent = String(bValNum);
         }
         if (s.speed) {
             state.scrollSpeed = parseInt(s.speed, 10);

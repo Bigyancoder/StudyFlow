@@ -138,10 +138,19 @@
                                     content,
                                     type: 'file',
                                     parentId: 'root',
+                                    classLevel: 'General',
+                                    subject: 'General Studies',
+                                    chapter: '',
+                                    topic: '',
+                                    tags: [],
+                                    isFavorite: false,
+                                    readingProgress: 0,
+                                    learningLevel: 'standard',
+                                    whiteboard: null,
+                                    createdAt: new Date().toISOString(),
                                     updatedAt: new Date().toISOString()
                                 });
                                 imported++;
-                                console.log('Imported from PC:', name);
                             }
                         };
                         tx.oncomplete = resolve;

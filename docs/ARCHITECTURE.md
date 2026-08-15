@@ -1,83 +1,88 @@
-# Architecture
+# Architecture Specification — StudyFlow Reader 3.0
 
-## Folder structure
+## 1. Folder Structure
 
 ```
 studyflow/
-├── index.html
-├── README.md
+├── index.html              # Core single-page interface & dialog overlays
+├── README.md               # Public repository manual & guide
+├── manifest.webmanifest    # PWA configuration
+├── sw.js                   # Service Worker offline caching engine
 ├── css/
-│   ├── styles.css      # layout, components, UI — theme-agnostic (var-based)
-│   └── themes.css       # :root design tokens + all [data-theme="..."] blocks
+│   ├── styles.css          # Design system, layout, responsive breakpoints, print engine
+│   └── themes.css          # Design tokens + 11 [data-theme="..."] color palettes
 ├── js/
-│   ├── main.js           # entry point: boot sequence, session restore, wiring
-│   ├── storage.js        # IndexedDB (items/settings) + localStorage — pure data layer
-│   ├── sync.js            # File System Access API (PC folder sync)
-│   ├── ui.js               # screens, library, editor, reader content, highlights, shortcuts
-│   ├── parser.js          # text → HTML: headings/questions detection, Markdown, LaTeX, highlight marks
-│   ├── scroll.js           # auto-scroll (teleprompter) engine
-│   ├── zoom.js              # Ctrl+MouseWheel font zoom
-│   ├── search.js           # placeholder — no corresponding feature exists yet (see FEATURE_REGISTRY.md)
-│   ├── tools.js             # appearance/tools tab: theme, sliders, colors, toggles, settings persistence
-│   └── utils.js             # shared DOM cache, shared mutable state, showToast/updateTime
-├── docs/                    # this documentation set (new in this migration)
-└── assets/                  # icons/images/fonts — currently empty, reserved for future use
+│   ├── utils.js            # Shared DOM cache, global state object, toast & clock utils
+│   ├── storage.js          # IndexedDB v8 (items & settings stores) + localStorage
+│   ├── sync.js             # Chromium File System Access API (PC folder sync)
+│   ├── parser.js           # Markdown, LaTeX/KaTeX, custom markers & detection heuristics
+│   ├── scroll.js           # Sub-pixel auto-scroll (teleprompter) engine & controls
+│   ├── tools.js            # Reading preferences, typography, themes & custom colors
+│   ├── zoom.js             # Ctrl+MouseWheel font scale handler
+│   ├── search.js           # Client-side weighted full-text search & snippet highlighter
+│   ├── ui.js               # Screen router, library, editor, whiteboard, import/export
+│   └── main.js             # Application bootstrapper & lifecycle coordinator
+├── docs/                   # Full documentation suite & technical references
+└── assets/
+    ├── icons/              # Vector brand assets (studyflow-icon.svg)
+    ├── images/             # Media storage
+    └── fonts/              # Custom typography resources
 ```
 
-## Module system
+---
 
-The original `app.js` was a single IIFE closing over shared mutable state
-(the DB handle, current folder/doc, scroll state, focus mode, etc.) and
-~30 functions. Splitting that into ES `import`/`export` modules was
-considered, but **rejected**: native ES modules are blocked by CORS when a
-page is opened via `file://` in Chromium-based browsers, which would break
-the README's documented "double-click `index.html` to run" workflow.
+## 2. Module System & Zero-Build Architecture
 
-Instead, each `js/*.js` file is a classic (non-module) script wrapped in an
-IIFE that attaches its public functions to a shared `window.SF` namespace
-object:
+Each JavaScript file is an Immediately Invoked Function Expression (IIFE) that attaches its public API to the shared global `window.SF` namespace:
 
-```js
+```javascript
 (function (SF) {
     'use strict';
-    // ...
-    SF.storage = { openDatabase, getItemsByParent, /* ... */ };
+    // Internal private logic...
+    SF.moduleName = { methodA, methodB };
 })(window.SF = window.SF || {});
 ```
 
-This gives the same separation-of-concerns benefit as ES modules (each file
-owns one responsibility, nothing is a global variable by accident) while
-remaining 100% compatible with opening the file directly from disk.
+### Architectural Rationale
+- **`file://` & Offline Compatibility**: Native ES modules (`import`/`export`) are blocked by CORS policies when opened directly via the `file://` protocol in Chromium browsers. The classic script IIFE pattern enables instant, zero-build double-click execution directly from local storage.
+- **Encapsulation**: Prevents unintended global pollution while maintaining clear module boundaries.
 
-## Shared state
+---
 
-`js/utils.js` owns two things every other module reads from:
+## 3. Shared State & DOM Model
 
-- `SF.utils.dom` — cached references to the DOM elements used across
-  screens, populated once by `initDom()` after `DOMContentLoaded`.
-- `SF.utils.state` — the mutable state object (`db`, `currentFolderId`,
-  `folderPath`, `currentDocId`, `isScrolling`, `scrollSpeed`,
-  `animationFrameId`, `isFocusMode`, `mouseTimeout`, `selectionMenu`,
-  `highlights`, `preciseScrollPos`, `directoryHandle`) — a direct,
-  behavior-preserving extraction of the original closure variables.
+1. **`SF.utils.dom`**: Centrally cached references to primary DOM elements, populated once during `DOMContentLoaded` by `SF.utils.initDom()`.
+2. **`SF.utils.state`**: Global mutable runtime state tracking active database connections, folder hierarchy, open document IDs, teleprompter scroll physics, focus mode state, whiteboard vector data, and local file system handles.
 
-## Cross-module calls
+---
 
-Modules destructure `SF.utils` and `SF.storage` at the top of the file
-(both load first and never change shape). Calls into modules that load
-*after* them (e.g. `scroll.js` calling `SF.tools.saveGlobalSettings()`) are
-made through the full `SF.xxx.yyy()` path *inside function bodies*, never
-at top-level — this makes load order irrelevant and avoids any
-temporal-dead-zone issues from the handful of module pairs that call into
-each other (`ui.js` ↔ `scroll.js` ↔ `tools.js`).
+## 4. Cross-Module Invocation Protocol
 
-## Script load order (`index.html`)
+- High-frequency core utilities (`SF.utils`, `SF.storage`) are destructured at the top of consuming modules.
+- Dynamic cross-module calls (e.g., `scroll.js` calling `SF.tools.saveGlobalSettings()`) are accessed via their full namespace path inside function execution scopes, ensuring zero Temporal Dead Zone (TDZ) issues regardless of load sequence.
+
+---
+
+## 5. Script Load Order
+
+Declared in `index.html` in strict dependency sequence:
 
 ```
 utils.js → storage.js → sync.js → parser.js → scroll.js
   → tools.js → zoom.js → search.js → ui.js → main.js
 ```
 
-`main.js` is last and is the only file that kicks off execution, via a
-`DOMContentLoaded` listener that opens the database and then wires up every
-other module's `init*Events()` function.
+`main.js` initiates the boot cycle:
+1. Registers the Service Worker (`sw.js`).
+2. Initializes DOM references (`initDom`).
+3. Opens the IndexedDB database (`openDatabase`).
+4. Restores session state, branding profile, and user settings.
+5. Binds event listeners across all modules and presents the active view.
+
+---
+
+## 6. Persistence & Storage Architecture (IndexedDB v8)
+
+- **`items` Store**: Primary document and folder storage. Indexes: `parentId`, `classLevel`, `subject`, `isFavorite`, `lastAccessedAt`.
+- **`settings` Store**: Key-value storage for linked file system handles (`fs_handle`), custom wallpaper backgrounds (`custom_bg`), and teacher branding profiles (`branding_profile`).
+- **`localStorage` Layer**: Ultra-fast synchronous access for reading scroll positions (`getDocProgress`), inline highlights (`getHighlights`), and active session routing (`loadSessionState`).

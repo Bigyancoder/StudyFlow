@@ -8,8 +8,6 @@
         getBrandingProfile, setBrandingProfile, seedDemoLessons, getDocProgress, setDocProgress
     } = SF.storage;
 
-    const GEMINI_API_KEY = "YOUR_API_KEY_HERE";
-
     let librarySelectionMode = false;
     const selectedLibraryFileIds = new Set();
     let currentLibraryFilter = 'all'; // 'all' | 'favorites' | 'recent' | 'class' | 'subject'
@@ -98,6 +96,7 @@
         const previous = historyState.undoStack[historyState.undoStack.length - 1];
         if (previous) {
             dom.textInput.value = previous.text;
+            renderVisualEditorContent(previous.text);
             saveDocument(true);
             updateReaderContent();
             showToast('↩ Undo');
@@ -113,6 +112,7 @@
         const next = historyState.redoStack.pop();
         historyState.undoStack.push(next);
         dom.textInput.value = next.text;
+        renderVisualEditorContent(next.text);
         saveDocument(true);
         updateReaderContent();
         showToast('↪ Redo');
@@ -288,17 +288,319 @@
         }
     }
 
+    // =========================================================================
+    // UNIFIED VISUAL NOTE EDITOR (Interactive Document Canvas)
+    // =========================================================================
+
     function makeImageMarker(url, width = 420, shape = 'rounded') {
         return `[[IMAGE|${url}|${width}|${shape}]]`;
     }
 
+    function initVisualEditor() {
+        const editor = document.getElementById('visual-editor-container');
+        if (!editor || !dom.textInput) return;
+
+        editor.setAttribute('contenteditable', 'true');
+        editor.setAttribute('spellcheck', 'true');
+        editor.dataset.placeholder = 'Paste lesson notes, exam questions, or markdown text here...';
+
+        editor.addEventListener('input', () => {
+            syncToCanonicalText();
+        });
+
+        editor.addEventListener('paste', async (event) => {
+            const tableBlock = tableHtmlToBlock(event.clipboardData.getData('text/html'));
+            const imageFile = imageFileFromTransfer(event.clipboardData);
+            const imageUrl = imageUrlFromTransfer(event.clipboardData);
+
+            if (imageFile) {
+                event.preventDefault();
+                try {
+                    const url = await processImageFile(imageFile);
+                    insertImageAtCursor(url);
+                } catch (_) {
+                    showToast('Could not read image');
+                }
+            } else if (imageUrl) {
+                event.preventDefault();
+                insertImageAtCursor(imageUrl);
+            } else if (tableBlock) {
+                event.preventDefault();
+                insertTextAtCursor(null, tableBlock);
+                showToast('Table layout preserved');
+            }
+        });
+
+        editor.addEventListener('dragover', (event) => {
+            if (imageFileFromTransfer(event.dataTransfer) || imageUrlFromTransfer(event.dataTransfer)) {
+                event.preventDefault();
+            }
+        });
+
+        editor.addEventListener('drop', async (event) => {
+            const file = imageFileFromTransfer(event.dataTransfer);
+            const url = imageUrlFromTransfer(event.dataTransfer);
+            if (!file && !url) return;
+            event.preventDefault();
+            try {
+                const imgUrl = file ? await processImageFile(file) : url;
+                insertImageAtCursor(imgUrl);
+            } catch (_) {
+                showToast('Could not read dropped image');
+            }
+        });
+
+        renderVisualEditorContent(dom.textInput.value || '');
+    }
+
+    function renderVisualEditorContent(content) {
+        if (typeof document === 'undefined' || typeof document.getElementById !== 'function' || typeof document.createElement !== 'function') return;
+        const editor = document.getElementById('visual-editor-container');
+        if (!editor || typeof editor.appendChild !== 'function') return;
+
+        const rawMarkdown = content !== undefined ? content : (dom.textInput ? dom.textInput.value : '');
+        editor.innerHTML = '';
+
+        const GLOBAL_IMAGE_MARKER_REGEX = /(\[\[IMAGE\|[^|]+\|\d+\|(?:rounded|square|circle|hexagon|star|transparent|emoji)\]\])/g;
+        const parts = (rawMarkdown || '').split(GLOBAL_IMAGE_MARKER_REGEX);
+
+        parts.forEach(part => {
+            if (!part && part !== '') return;
+            const match = part.match(/^\[\[IMAGE\|([^|]+)\|(\d+)\|(rounded|square|circle|hexagon|star|transparent|emoji)\]\]$/);
+            if (match) {
+                const card = createImageCardElement(match[1], match[2], match[3]);
+                editor.appendChild(card);
+            } else {
+                const lines = part.split('\n');
+                lines.forEach((line) => {
+                    const div = document.createElement('div');
+                    div.className = 'editor-line';
+                    if (line === '') {
+                        div.innerHTML = '<br>';
+                    } else {
+                        div.textContent = line;
+                    }
+                    editor.appendChild(div);
+                });
+            }
+        });
+
+        if (!editor.children.length) {
+            const div = document.createElement('div');
+            div.className = 'editor-line';
+            div.innerHTML = '<br>';
+            editor.appendChild(div);
+        }
+    }
+
+    function createImageCardElement(url, width = 420, shape = 'rounded') {
+        const card = document.createElement('figure');
+        card.className = `editor-image-card ${shape}`;
+        card.setAttribute('contenteditable', 'false');
+        card.dataset.imageUrl = url;
+        card.dataset.imageWidth = width;
+        card.dataset.imageShape = shape;
+
+        const previewWrap = document.createElement('div');
+        previewWrap.className = 'editor-image-preview-wrap';
+        const img = document.createElement('img');
+        img.src = url;
+        img.style.width = `${Math.min(1000, Math.max(120, Number(width)))}px`;
+        img.alt = 'Note image';
+        previewWrap.appendChild(img);
+        card.appendChild(previewWrap);
+
+        const controls = document.createElement('div');
+        controls.className = 'editor-image-controls';
+
+        const badge = document.createElement('span');
+        badge.className = 'editor-image-badge';
+        badge.textContent = `🖼️ ${width}px • ${shape}`;
+        controls.appendChild(badge);
+
+        const btnSmaller = document.createElement('button');
+        btnSmaller.type = 'button';
+        btnSmaller.className = 'editor-img-btn';
+        btnSmaller.textContent = '−';
+        btnSmaller.title = 'Make smaller (−40px)';
+        btnSmaller.onclick = (e) => {
+            e.stopPropagation();
+            let currentW = Number(card.dataset.imageWidth) || 420;
+            let newW = Math.max(120, currentW - 40);
+            card.dataset.imageWidth = newW;
+            img.style.width = `${newW}px`;
+            badge.textContent = `🖼️ ${newW}px • ${card.dataset.imageShape}`;
+            syncToCanonicalText();
+        };
+        controls.appendChild(btnSmaller);
+
+        const btnLarger = document.createElement('button');
+        btnLarger.type = 'button';
+        btnLarger.className = 'editor-img-btn';
+        btnLarger.textContent = '+';
+        btnLarger.title = 'Make larger (+40px)';
+        btnLarger.onclick = (e) => {
+            e.stopPropagation();
+            let currentW = Number(card.dataset.imageWidth) || 420;
+            let newW = Math.min(1000, currentW + 40);
+            card.dataset.imageWidth = newW;
+            img.style.width = `${newW}px`;
+            badge.textContent = `🖼️ ${newW}px • ${card.dataset.imageShape}`;
+            syncToCanonicalText();
+        };
+        controls.appendChild(btnLarger);
+
+        const SHAPES = ['rounded', 'square', 'circle', 'hexagon', 'star', 'transparent', 'emoji'];
+        const btnShape = document.createElement('button');
+        btnShape.type = 'button';
+        btnShape.className = 'editor-img-btn';
+        btnShape.textContent = '◯ Shape';
+        btnShape.title = 'Cycle image shape';
+        btnShape.onclick = (e) => {
+            e.stopPropagation();
+            const currShape = card.dataset.imageShape || 'rounded';
+            const nextIdx = (SHAPES.indexOf(currShape) + 1) % SHAPES.length;
+            const nextShape = SHAPES[nextIdx];
+            SHAPES.forEach(s => card.classList.remove(s));
+            card.classList.add(nextShape);
+            card.dataset.imageShape = nextShape;
+            badge.textContent = `🖼️ ${card.dataset.imageWidth}px • ${nextShape}`;
+            syncToCanonicalText();
+        };
+        controls.appendChild(btnShape);
+
+        const btnDelete = document.createElement('button');
+        btnDelete.type = 'button';
+        btnDelete.className = 'editor-img-btn del';
+        btnDelete.textContent = '✕';
+        btnDelete.title = 'Remove image from note';
+        btnDelete.onclick = (e) => {
+            e.stopPropagation();
+            card.remove();
+            syncToCanonicalText();
+            saveDocument(true);
+            showToast('Image removed');
+        };
+        controls.appendChild(btnDelete);
+
+        card.appendChild(controls);
+        return card;
+    }
+
+    function syncToCanonicalText() {
+        const editor = document.getElementById('visual-editor-container');
+        if (!editor || !dom.textInput) return;
+
+        const NodeObj = typeof Node !== 'undefined' ? Node : { TEXT_NODE: 3, ELEMENT_NODE: 1 };
+
+        const extractNodeText = (node) => {
+            if (!node) return '';
+            if (node.nodeType === NodeObj.TEXT_NODE) {
+                return node.textContent;
+            }
+            if (node.nodeType === NodeObj.ELEMENT_NODE) {
+                if (node.classList && node.classList.contains('editor-image-card')) {
+                    const url = (node.dataset && node.dataset.imageUrl) || '';
+                    const width = (node.dataset && node.dataset.imageWidth) || '420';
+                    const shape = (node.dataset && node.dataset.imageShape) || 'rounded';
+                    return `\n[[IMAGE|${url}|${width}|${shape}]]\n`;
+                }
+                if (node.tagName === 'BR') return '\n';
+                let childText = '';
+                if (node.childNodes) {
+                    for (let child of node.childNodes) {
+                        childText += extractNodeText(child);
+                    }
+                }
+                if (node.tagName === 'DIV' || node.tagName === 'P' || /^H[1-6]$/.test(node.tagName)) {
+                    return childText + '\n';
+                }
+                return childText;
+            }
+            return '';
+        };
+
+        let fullText = '';
+        if (editor.childNodes && editor.childNodes.length) {
+            for (let node of editor.childNodes) {
+                fullText += extractNodeText(node);
+            }
+            const canonical = fullText.replace(/\n{3,}/g, '\n\n').trim();
+            dom.textInput.value = canonical;
+            recordHistory(canonical, false);
+        }
+    }
+
+    function insertImageAtCursor(imageUrl, width = 420, shape = 'rounded') {
+        const editor = document.getElementById('visual-editor-container');
+        if (!editor) return;
+
+        editor.focus();
+        const sel = window.getSelection();
+        let range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+
+        if (!range || !editor.contains(range.commonAncestorContainer)) {
+            range = document.createRange();
+            range.selectNodeContents(editor);
+            range.collapse(false);
+        }
+
+        const card = createImageCardElement(imageUrl, width, shape);
+        range.insertNode(card);
+
+        const nextLine = document.createElement('div');
+        nextLine.className = 'editor-line';
+        nextLine.innerHTML = '<br>';
+        card.insertAdjacentElement('afterend', nextLine);
+
+        const newRange = document.createRange();
+        newRange.setStart(nextLine, 0);
+        newRange.collapse(true);
+        if (sel) {
+            sel.removeAllRanges();
+            sel.addRange(newRange);
+        }
+
+        syncToCanonicalText();
+        saveDocument(true);
+        showToast('Image inserted into note');
+    }
+
     function insertTextAtCursor(textarea, text) {
-        if (!textarea) return;
-        const start = textarea.selectionStart || 0;
-        const end = textarea.selectionEnd || 0;
-        textarea.value = textarea.value.substring(0, start) + text + textarea.value.substring(end);
-        textarea.selectionStart = textarea.selectionEnd = start + text.length;
-        textarea.focus();
+        const editor = document.getElementById('visual-editor-container');
+        if (!editor) {
+            if (textarea) {
+                const start = textarea.selectionStart || 0;
+                const end = textarea.selectionEnd || 0;
+                textarea.value = textarea.value.substring(0, start) + text + textarea.value.substring(end);
+                textarea.selectionStart = textarea.selectionEnd = start + text.length;
+            }
+            return;
+        }
+
+        editor.focus();
+        const sel = window.getSelection();
+        let range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+
+        if (!range || !editor.contains(range.commonAncestorContainer)) {
+            range = document.createRange();
+            range.selectNodeContents(editor);
+            range.collapse(false);
+        }
+
+        const textNode = document.createTextNode(text);
+        range.deleteContents();
+        range.insertNode(textNode);
+
+        const newRange = document.createRange();
+        newRange.setStartAfter(textNode);
+        newRange.collapse(true);
+        if (sel) {
+            sel.removeAllRanges();
+            sel.addRange(newRange);
+        }
+
+        syncToCanonicalText();
     }
 
     function replaceSelectedImage(width, shape) {
@@ -313,30 +615,41 @@
         dom.textInput.value = dom.textInput.value.replace(selectedImageMarker, updated);
         selectedImageMarker = updated;
         recordHistory(dom.textInput.value, true);
+        renderVisualEditorContent(dom.textInput.value);
         saveDocument(true);
         updateReaderContent();
+
+        const widthInput = document.getElementById('image-width');
+        const shapeSelect = document.getElementById('image-shape');
+        const widthLabel = document.getElementById('image-width-val');
+        if (widthInput) widthInput.value = nextWidth;
+        if (widthLabel) widthLabel.textContent = `${nextWidth}px`;
+        if (shapeSelect) shapeSelect.value = nextShape;
     }
 
     function insertImageInEditor(marker) {
-        if (!dom.textInput) return;
-        recordHistory(dom.textInput.value, true);
-        insertTextAtCursor(dom.textInput, `\n${marker}\n`);
-        selectedImageMarker = marker;
-        recordHistory(dom.textInput.value, true);
-        saveDocument(true);
-        showToast('Image inserted in lesson');
+        const match = marker.match(/^\[\[IMAGE\|([^|]+)\|(\d+)\|(rounded|square|circle|hexagon|star|transparent|emoji)\]\]$/);
+        if (match) {
+            insertImageAtCursor(match[1], Number(match[2]), match[3]);
+        } else {
+            insertTextAtCursor(null, `\n${marker}\n`);
+            syncToCanonicalText();
+            saveDocument(true);
+        }
     }
 
     function insertEditorFormatting(prefix, wrap = '') {
-        if (!dom.textInput) return;
-        const start = dom.textInput.selectionStart;
-        const end = dom.textInput.selectionEnd;
-        const selected = dom.textInput.value.substring(start, end);
-        const replacement = wrap ? `${wrap}${selected || 'text'}${wrap}` : `${prefix}${selected || 'text'}`;
-        recordHistory(dom.textInput.value, true);
-        dom.textInput.value = dom.textInput.value.substring(0, start) + replacement + dom.textInput.value.substring(end);
-        recordHistory(dom.textInput.value, true);
-        dom.textInput.focus();
+        const editor = document.getElementById('visual-editor-container');
+        if (!editor) return;
+
+        editor.focus();
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) return;
+
+        const selectedText = sel.toString();
+        const replacement = wrap ? `${wrap}${selectedText || 'text'}${wrap}` : `${prefix}${selectedText || 'text'}`;
+
+        insertTextAtCursor(null, replacement);
     }
 
     function placeImageMarker(marker, event) {
@@ -418,6 +731,7 @@
             dom.textInput.value = lines.join('\n');
         }
         recordHistory(dom.textInput.value, true);
+        renderVisualEditorContent(dom.textInput.value);
     }
 
     // --- Whiteboard functions ---
@@ -575,6 +889,13 @@
         Object.keys(dom.screens).forEach(key => {
             if (dom.screens[key]) dom.screens[key].classList.toggle('active', key === screenName);
         });
+
+        if (screenName === 'editor') {
+            renderVisualEditorContent(dom.textInput ? dom.textInput.value : '');
+        } else if (screenName === 'reading') {
+            syncToCanonicalText();
+            updateReaderContent();
+        }
 
         if (screenName !== 'reading' && SF.scroll && typeof SF.scroll.pauseScroll === 'function') {
             SF.scroll.pauseScroll();
@@ -997,21 +1318,28 @@
     function setupReaderMedia() {
         const container = document.getElementById('reader-body-content') || dom.readerContent;
         if (!container || typeof container.querySelectorAll !== 'function') return;
+
+        const SHAPES = ['rounded', 'square', 'circle', 'hexagon', 'star', 'transparent', 'emoji'];
+
         container.querySelectorAll('.reader-image').forEach(figure => {
             const marker = figure.dataset.imageMarker;
             if (!marker) return;
+
             figure.setAttribute('draggable', 'true');
             figure.ondragstart = (event) => {
                 event.dataTransfer.setData('application/x-studyflow-image', marker);
                 event.dataTransfer.setData('text/plain', marker);
                 event.dataTransfer.effectAllowed = 'move';
             };
+
             figure.onclick = (event) => {
+                const btn = event.target.closest('[data-image-action]');
+                if (btn) return;
                 event.stopPropagation();
                 container.querySelectorAll('.reader-image.selected').forEach(el => el.classList.remove('selected'));
                 figure.classList.add('selected');
-                selectedImageMarker = marker;
-                const match = marker.match(/^\[\[IMAGE\|([^|]+)\|(\d+)\|(rounded|square|circle|hexagon|star|transparent|emoji)\]\]$/);
+                selectedImageMarker = figure.dataset.imageMarker || marker;
+                const match = selectedImageMarker.match(/^\[\[IMAGE\|([^|]+)\|(\d+)\|(rounded|square|circle|hexagon|star|transparent|emoji)\]\]$/);
                 if (match) {
                     const widthInput = document.getElementById('image-width');
                     const shapeSelect = document.getElementById('image-shape');
@@ -1021,6 +1349,36 @@
                     if (shapeSelect) shapeSelect.value = match[3];
                 }
             };
+
+            // Bind inline buttons on the image in Reader Mode (- / + / Shape)
+            figure.querySelectorAll('[data-image-action]').forEach(btn => {
+                btn.onclick = (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    selectedImageMarker = figure.dataset.imageMarker || marker;
+                    const match = selectedImageMarker.match(/^\[\[IMAGE\|([^|]+)\|(\d+)\|(rounded|square|circle|hexagon|star|transparent|emoji)\]\]$/);
+                    if (!match) return;
+
+                    const action = btn.dataset.imageAction;
+                    const currentWidth = Number(match[2]);
+                    const currentShape = match[3];
+
+                    if (action === 'smaller') {
+                        const newWidth = Math.max(120, currentWidth - 40);
+                        replaceSelectedImage(newWidth, null);
+                        showToast(`Image: ${newWidth}px`);
+                    } else if (action === 'larger') {
+                        const newWidth = Math.min(1000, currentWidth + 40);
+                        replaceSelectedImage(newWidth, null);
+                        showToast(`Image: ${newWidth}px`);
+                    } else if (action === 'shape') {
+                        const nextIdx = (SHAPES.indexOf(currentShape) + 1) % SHAPES.length;
+                        const nextShape = SHAPES[nextIdx];
+                        replaceSelectedImage(null, nextShape);
+                        showToast(`Shape: ${nextShape}`);
+                    }
+                };
+            });
         });
     }
 
@@ -1113,6 +1471,7 @@
 
         await recordLastAccessed(item.id);
 
+        renderVisualEditorContent(item.content || '');
         updateReaderContent();
         switchScreen('reading');
 
@@ -1128,6 +1487,7 @@
         if (isSaving || !dom.textInput) return;
         isSaving = true;
 
+        syncToCanonicalText();
         const name = (dom.docTitleInput && dom.docTitleInput.value.trim()) ? dom.docTitleInput.value.trim() : 'Untitled Lesson';
         const content = dom.textInput.value;
         const isNew = !state.currentDocId;
@@ -1566,12 +1926,9 @@
             </div>
         `;
 
-        // Prevent mousedown on buttons from stealing selection focus before click
+        // Prevent mousedown from collapsing selection
         state.selectionMenu.addEventListener('mousedown', (e) => {
             e.stopPropagation();
-            if (e.target.tagName.toLowerCase() === 'button' || e.target.closest('button')) {
-                e.preventDefault();
-            }
         });
 
         dom.body.appendChild(state.selectionMenu);
@@ -1585,87 +1942,201 @@
         state.selectionMenu.style.top = `${y - menuRect.height}px`;
         state.selectionMenu.style.transform = `translateX(-50%)`;
 
-        const modifyRawText = (newText, toastMsg) => {
+        const escapeRegex = (s) => (s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+        const modifyRawText = (formatType, color = '#facc15', toastMsg = '') => {
             if (!dom.textInput) return;
-            recordHistory(dom.textInput.value, true);
-            dom.textInput.value = dom.textInput.value.replace(text, newText);
-            recordHistory(dom.textInput.value, true);
-            saveDocument(true);
-            updateReaderContent();
+            const content = dom.textInput.value || '';
+            const cleanSel = text.trim();
+            if (!cleanSel) return;
+
+            let updatedContent = content;
+
+            if (formatType === 'highlight') {
+                const existingHlMatch = content.match(new RegExp(`==(#?[a-zA-Z0-9]+)\\|(${escapeRegex(cleanSel)})==`));
+                if (existingHlMatch) {
+                    updatedContent = content.replace(existingHlMatch[0], `==${color}|${cleanSel}==`);
+                } else {
+                    const idx = content.indexOf(cleanSel);
+                    if (idx !== -1) {
+                        updatedContent = content.substring(0, idx) + `==${color}|${cleanSel}==` + content.substring(idx + cleanSel.length);
+                    }
+                }
+            } else if (formatType === 'bold') {
+                const existingBoldMatch = content.match(new RegExp(`\\*\\*(${escapeRegex(cleanSel)})\\*\\*`));
+                if (existingBoldMatch) {
+                    updatedContent = content.replace(existingBoldMatch[0], cleanSel);
+                } else {
+                    const idx = content.indexOf(cleanSel);
+                    if (idx !== -1) {
+                        updatedContent = content.substring(0, idx) + `**${cleanSel}**` + content.substring(idx + cleanSel.length);
+                    }
+                }
+            } else if (formatType === 'italic') {
+                const existingItalicMatch = content.match(new RegExp(`(?<!\\*)\\*(${escapeRegex(cleanSel)})\\*(?!\\*)`));
+                if (existingItalicMatch) {
+                    updatedContent = content.replace(existingItalicMatch[0], cleanSel);
+                } else {
+                    const idx = content.indexOf(cleanSel);
+                    if (idx !== -1) {
+                        updatedContent = content.substring(0, idx) + `*${cleanSel}*` + content.substring(idx + cleanSel.length);
+                    }
+                }
+            } else if (formatType === 'underline') {
+                const existingUnderlineMatch = content.match(new RegExp(`\\[u\\](${escapeRegex(cleanSel)})\\[\\/u\\]`));
+                if (existingUnderlineMatch) {
+                    updatedContent = content.replace(existingUnderlineMatch[0], cleanSel);
+                } else {
+                    const idx = content.indexOf(cleanSel);
+                    if (idx !== -1) {
+                        updatedContent = content.substring(0, idx) + `[u]${cleanSel}[/u]` + content.substring(idx + cleanSel.length);
+                    }
+                }
+            } else if (formatType === 'cut') {
+                const idx = content.indexOf(cleanSel);
+                if (idx !== -1) {
+                    updatedContent = content.substring(0, idx) + content.substring(idx + cleanSel.length);
+                }
+            } else if (formatType === 'replace') {
+                const newText = prompt('Replace selected text with:', cleanSel);
+                if (newText === null) return;
+                const idx = content.indexOf(cleanSel);
+                if (idx !== -1) {
+                    updatedContent = content.substring(0, idx) + newText + content.substring(idx + cleanSel.length);
+                }
+            }
+
+            if (updatedContent !== content) {
+                recordHistory(dom.textInput.value, true);
+                dom.textInput.value = updatedContent;
+                recordHistory(dom.textInput.value, true);
+                renderVisualEditorContent(dom.textInput.value);
+                saveDocument(true);
+                updateReaderContent();
+                if (toastMsg) showToast(toastMsg);
+            }
             hideSelectionMenu();
-            if (toastMsg) showToast(toastMsg);
             const sel = window.getSelection();
             if (sel) sel.removeAllRanges();
         };
 
         const applyPrefix = (prefix, label) => {
             if (!dom.textInput) return;
-            const lines = dom.textInput.value.split('\n');
+            const content = dom.textInput.value || '';
+            const cleanSel = text.trim();
+            const lines = content.split('\n');
             let replaced = false;
+
             for (let i = 0; i < lines.length; i++) {
-                if (lines[i].includes(text)) {
-                    lines[i] = prefix + lines[i].replace(/^\[[HQT]\]\s*/, '');
+                if (lines[i].includes(cleanSel)) {
+                    const stripped = lines[i].replace(/^(\#{1,6}\s*|\[[HQT]\]\s*|\-\s*|\*\s*|\d+\.\s*)/, '').trim();
+                    lines[i] = `${prefix}${stripped}`;
                     replaced = true;
                     break;
                 }
             }
+
             if (replaced) {
+                const updatedContent = lines.join('\n');
                 recordHistory(dom.textInput.value, true);
-                dom.textInput.value = lines.join('\n');
+                dom.textInput.value = updatedContent;
                 recordHistory(dom.textInput.value, true);
+                renderVisualEditorContent(dom.textInput.value);
                 saveDocument(true);
                 updateReaderContent();
-                showToast(label || 'Format updated');
+                showToast(label || 'Format applied');
             }
             hideSelectionMenu();
             const sel = window.getSelection();
             if (sel) sel.removeAllRanges();
         };
 
-        const btnCopy = document.getElementById('sm-copy');
-        if (btnCopy) btnCopy.onclick = () => {
-            navigator.clipboard.writeText(text);
-            showToast('Copied to clipboard');
-            hideSelectionMenu();
-            const sel = window.getSelection();
-            if (sel) sel.removeAllRanges();
-        };
-
-        const btnCut = document.getElementById('sm-cut');
-        if (btnCut) btnCut.onclick = () => {
-            navigator.clipboard.writeText(text);
-            modifyRawText('', 'Text cut & deleted');
-        };
-
-        const btnEdit = document.getElementById('sm-edit');
-        if (btnEdit) btnEdit.onclick = () => {
-            const newText = prompt('Replace selected text with:', text);
-            if (newText !== null) modifyRawText(newText, 'Text replaced');
-        };
-
-        const btnBold = document.getElementById('sm-bold');
-        if (btnBold) btnBold.onclick = () => modifyRawText(`**${text}**`, 'Bold applied');
-
-        const btnItalic = document.getElementById('sm-italic');
-        if (btnItalic) btnItalic.onclick = () => modifyRawText(`*${text}*`, 'Italic applied');
-
-        const btnUnderline = document.getElementById('sm-underline');
-        if (btnUnderline) btnUnderline.onclick = () => modifyRawText(`[u]${text}[/u]`, 'Underline applied');
-
-        const btnH = document.getElementById('sm-h');
-        if (btnH) btnH.onclick = () => applyPrefix('[H] ', 'Heading applied');
-
-        const btnQ = document.getElementById('sm-q');
-        if (btnQ) btnQ.onclick = () => applyPrefix('[Q] ', 'Question applied');
-
-        // Inline Highlight Palette Swatches
+        // Attach event handlers safely using menu scope
         state.selectionMenu.querySelectorAll('.sm-hl-dot').forEach(dot => {
-            dot.onclick = () => {
+            dot.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
                 const color = dot.dataset.color || '#facc15';
-                const highlighted = `==${color}|${text}==`;
-                modifyRawText(highlighted, 'Highlighted');
+                modifyRawText('highlight', color, 'Highlighted');
             };
         });
+
+        const btnCopy = state.selectionMenu.querySelector('#sm-copy');
+        if (btnCopy) {
+            btnCopy.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                navigator.clipboard.writeText(text);
+                showToast('Copied to clipboard');
+                hideSelectionMenu();
+                const sel = window.getSelection();
+                if (sel) sel.removeAllRanges();
+            };
+        }
+
+        const btnCut = state.selectionMenu.querySelector('#sm-cut');
+        if (btnCut) {
+            btnCut.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                navigator.clipboard.writeText(text);
+                modifyRawText('cut', null, 'Text cut & deleted');
+            };
+        }
+
+        const btnEdit = state.selectionMenu.querySelector('#sm-edit');
+        if (btnEdit) {
+            btnEdit.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                modifyRawText('replace', null, 'Text replaced');
+            };
+        }
+
+        const btnBold = state.selectionMenu.querySelector('#sm-bold');
+        if (btnBold) {
+            btnBold.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                modifyRawText('bold', null, 'Bold applied');
+            };
+        }
+
+        const btnItalic = state.selectionMenu.querySelector('#sm-italic');
+        if (btnItalic) {
+            btnItalic.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                modifyRawText('italic', null, 'Italic applied');
+            };
+        }
+
+        const btnUnderline = state.selectionMenu.querySelector('#sm-underline');
+        if (btnUnderline) {
+            btnUnderline.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                modifyRawText('underline', null, 'Underline applied');
+            };
+        }
+
+        const btnH = state.selectionMenu.querySelector('#sm-h');
+        if (btnH) {
+            btnH.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                applyPrefix('[H] ', 'Heading applied');
+            };
+        }
+
+        const btnQ = state.selectionMenu.querySelector('#sm-q');
+        if (btnQ) {
+            btnQ.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                applyPrefix('[Q] ', 'Question applied');
+            };
+        }
     }
 
     function hideSelectionMenu() {
@@ -1691,6 +2162,8 @@
     }
 
     function initUIEvents() {
+        initVisualEditor();
+
         // 1. Draggable Classroom Clock
         const clock = document.getElementById('classroom-clock');
         if (clock) {
@@ -1787,9 +2260,16 @@
             };
         });
         bind('editor-image-input', el => {
-            el.onchange = () => {
+            el.onchange = async () => {
                 const file = el.files && el.files[0];
-                if (file) fileToDataUrl(file).then(url => insertImageInEditor(makeImageMarker(url))).catch(() => showToast('Could not read that image'));
+                if (file) {
+                    try {
+                        const url = await processImageFile(file);
+                        insertImageAtCursor(url);
+                    } catch (_) {
+                        showToast('Could not read that image');
+                    }
+                }
                 el.value = '';
             };
         });
@@ -2013,31 +2493,10 @@
             };
         });
 
-        // 9. Inline Edit in Reading Mode
+        // 9. Edit Document button in Reading Mode Toolbar
         bind('inline-edit-btn', el => {
             el.onclick = () => {
-                const readerContent = document.getElementById('reader-content');
-                const inlineEditor = document.getElementById('inline-editor');
-                const saveBtn = document.getElementById('read-save-btn');
-                if (!readerContent || !inlineEditor || !dom.textInput) return;
-
-                if (!isInlineEditing) {
-                    inlineEditor.value = dom.textInput.value;
-                    readerContent.style.display = 'none';
-                    inlineEditor.style.display = 'block';
-                    inlineEditor.focus();
-                    el.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
-                    el.title = "Cancel Editing";
-                    if (saveBtn) saveBtn.style.color = "#4ade80";
-                    isInlineEditing = true;
-                } else {
-                    inlineEditor.style.display = 'none';
-                    readerContent.style.display = 'block';
-                    el.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
-                    el.title = "Edit Inline";
-                    if (saveBtn) saveBtn.style.color = "";
-                    isInlineEditing = false;
-                }
+                switchScreen('editor');
             };
         });
 
@@ -2316,22 +2775,6 @@
                     }
                     return;
                 }
-                const imageAction = event.target.dataset.imageAction;
-                if (imageAction) {
-                    const figure = event.target.closest('.reader-image');
-                    if (!figure) return;
-                    selectedImageMarker = figure.dataset.imageMarker;
-                    const match = selectedImageMarker.match(/^\[\[IMAGE\|(.+)\|(\d+)\|(rounded|square|circle|hexagon|star|transparent|emoji)\]\]$/);
-                    if (!match) return;
-                    const currentWidth = Number(match[2]);
-                    const shapes = ['rounded', 'square', 'circle', 'hexagon', 'star', 'transparent', 'emoji'];
-                if (imageAction === 'smaller') replaceSelectedImage(Math.max(120, currentWidth - 50));
-                    else if (imageAction === 'larger') replaceSelectedImage(Math.min(1000, currentWidth + 50));
-                    else if (imageAction === 'shape') {
-                        const nextShape = shapes[(shapes.indexOf(match[3]) + 1) % shapes.length];
-                        replaceSelectedImage(null, nextShape);
-                    }
-                }
             });
         }
 
@@ -2483,27 +2926,15 @@
         });
 
         // Reader header buttons
-        bind('toggle-whiteboard-btn', el => {
-            el.onclick = () => {
-                const wb = document.getElementById('whiteboard-panel');
-                if (wb) {
-                    wb.classList.toggle('active');
-                    if (wb.classList.contains('active')) initWhiteboard();
-                }
-            };
-        });
-        bind('reader-tools-btn', el => {
-            el.onclick = () => {
-                const tb = document.getElementById('toolbar');
-                if (tb) tb.classList.toggle('open');
-            };
-        });
-        bind('close-toolbar', el => {
-            el.onclick = () => {
-                const tb = document.getElementById('toolbar');
-                if (tb) tb.classList.remove('open');
-            };
-        });
+        const handleWhiteboardToggle = () => {
+            const wb = document.getElementById('whiteboard-panel');
+            if (wb) {
+                wb.classList.toggle('active');
+                if (wb.classList.contains('active')) initWhiteboard();
+            }
+        };
+        bind('whiteboard-toggle-btn', el => { el.onclick = handleWhiteboardToggle; });
+        bind('toggle-whiteboard-btn', el => { el.onclick = handleWhiteboardToggle; });
 
         bind('toggle-focus-btn', el => {
             el.onclick = () => {

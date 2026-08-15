@@ -73,13 +73,14 @@ StudyFlow Reader turns raw notes, syllabi, formulas, and AI-generated text into 
 No Node.js, npm, or web server is required.
 
 1. **Clone or Download** the repository:
-   ```bash
-   git clone https://github.com/your-username/studyflow-reader.git
-   ```
+```bash
+git clone https://github.com/your-username/studyflow.git
+cd "Study flow 3.0"
+```
 2. **Open the App**:
-   - Double-click `index.html` in any web browser (Chrome, Edge, Firefox, Safari, Brave).
+   - Double-click `index.html` in any web browser (Chrome, Edge, Firefox, Safari, Brave), or serve locally with any static HTTP server.
 3. **Explore Demo Lessons**:
-   - Click **🎓 Demos** in the library header to instantly load interactive sample lessons in **Biology (Class 9)**, **Physics (Class 10)**, and **Mathematics (Class 8)**.
+   - Click **🎓 Load Demo Lessons** in the Settings menu to instantly load interactive sample lessons in **Biology (Class 9)**, **Physics (Class 10)**, and **Mathematics (Class 8)**.
 
 ---
 
@@ -98,14 +99,14 @@ No Node.js, npm, or web server is required.
 
 ---
 
-## 🏗️ Architecture & Module Map
+## 🏗️ Architecture & Documentation Suite
 
 StudyFlow is designed around classic non-module script IIFEs attaching to a shared `window.SF` namespace, guaranteeing 100% compatibility with the `file://` protocol.
 
 ```
 studyflow/
 ├── index.html               # Semantic HTML5 app structure & modal dialogs
-├── README.md                # Project documentation & portfolio guide
+├── README.md                # Project documentation & overview
 ├── manifest.webmanifest     # Progressive Web App configuration
 ├── sw.js                    # Service Worker for offline asset caching
 ├── css/
@@ -123,9 +124,16 @@ studyflow/
 │   ├── utils.js             # Shared DOM cache, state store & notifications
 │   └── zoom.js              # Ctrl+Wheel font scaler
 └── docs/
-    ├── PORTFOLIO.md         # Comprehensive engineering & portfolio deep dive
     ├── ARCHITECTURE.md      # Technical architecture & dependency-safe communication
-    └── FEATURE_REGISTRY.md  # Detailed feature-to-module registry
+    ├── AI_EDIT_REFERENCE.md # AI assistant code map & DOM element dispatch reference
+    ├── FEATURE_REGISTRY.md  # Comprehensive feature-to-module matrix
+    ├── PORTFOLIO.md         # Full engineering case study & portfolio documentation
+    ├── PROJECT.md           # Product requirements & high-level specification
+    ├── CHANGELOG.md         # Chronological release notes & version history
+    ├── BUG_REPORT.md        # Historical bug resolution & audit report
+    ├── AI_RULES.md          # Architectural constraints for AI coding assistants
+    ├── MIGRATION_PLAN.md    # Historical migration & module decomposition plan
+    └── PROMPTS.md           # Engineering prompt history
 ```
 
 ---

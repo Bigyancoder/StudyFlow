@@ -14,7 +14,7 @@
 
     async function initApp() {
         const { state, dom, updateTime } = SF.utils;
-        const { loadSessionState, getDocumentById, getSettingValue, initBrandingProfile } = SF.storage;
+        const { loadSessionState, getDocumentById, initBrandingProfile } = SF.storage;
 
         // Load branding profile from IndexedDB cache
         if (typeof initBrandingProfile === 'function') {
@@ -40,9 +40,6 @@
             await SF.sync.restoreHandleOnStartup();
         }
 
-        // Always ensure library is freshly loaded
-        SF.ui.loadLibrary();
-
         // Resume last document/screen
         const savedDocId = session.docId;
         const savedScreen = session.screen || 'library';
@@ -66,9 +63,7 @@
             }
         } else {
             SF.ui.switchScreen(savedScreen);
-            if (savedScreen === 'library') {
-                SF.ui.loadLibrary();
-            }
+            SF.ui.loadLibrary();
         }
 
         // --- Auto-Save Document ---
@@ -77,14 +72,6 @@
                 SF.ui.saveDocument(true);
             }
         }, 15000);
-
-        // Sync scroll speed state
-        const speedInput = document.getElementById('scroll-speed');
-        if (speedInput) {
-            state.scrollSpeed = parseInt(speedInput.value, 10);
-            const speedVal = document.getElementById('speed-val');
-            if (speedVal) speedVal.textContent = state.scrollSpeed;
-        }
     }
 
 })(window.SF = window.SF || {});

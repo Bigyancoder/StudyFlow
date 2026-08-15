@@ -298,6 +298,7 @@
         
         // Split by exact lines so the editor maps 1-to-1 perfectly
         const lines = processed.split('\n');
+        const currentHighlights = (typeof getHighlights === 'function' && state.currentDocId) ? (getHighlights(state.currentDocId) || []) : [];
 
         let html = lines.map((line, idx) => {
             const rawAttr = escapeAttr(line); // Store the EXACT original line for the inline editor
@@ -343,10 +344,14 @@
             // Safe Markdown & Color Conversion
             displaySeg = renderInline(displaySeg);
 
-            const currentHighlights = getHighlights(state.currentDocId);
-            currentHighlights.forEach((h, i) => {
-                displaySeg = displaySeg.replace(new RegExp(h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), `<mark class="user-highlight" id="hl-target-${i}">${h}</mark>`);
-            });
+            if (currentHighlights.length > 0) {
+                currentHighlights.forEach((h) => {
+                    if (h && typeof h === 'string') {
+                        const escapedH = h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                        displaySeg = displaySeg.replace(new RegExp(escapedH, 'g'), `<mark class="user-highlight">${h}</mark>`);
+                    }
+                });
+            }
 
             // Inject into HTML (Notice data-raw holds the safe, unformatted original text)
             if (result.type === 'md-heading') return `<h${result.level} class="detected-heading" data-raw="${rawAttr}">${displaySeg}</h${result.level}>`;

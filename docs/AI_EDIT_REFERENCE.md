@@ -1,188 +1,105 @@
 # StudyFlow Reader — AI Edit Reference
 
-Paste this whole file into any AI chat before asking for a change. It tells
-the AI exactly which file owns which behavior, so it can jump straight to
-the right ~50 lines instead of reading the whole project.
+Paste this file into any AI chat before asking for a change. It provides the exact file ownership, module boundaries, shared state model, and DOM element mappings for rapid and safe changes.
 
 ---
 
-## 0. Ground rules for any AI editing this codebase
+## 0. Ground Rules for Code Changes
 
-- **Module system**: classic `<script>` tags, NOT ES modules. Every file is
-  an IIFE that attaches its public functions to `window.SF.<moduleName>`.
-  Do not add `import`/`export` — it breaks opening `index.html` via
-  `file://` in Chrome.
-- **Shared state**: `SF.utils.state` (mutable object) and `SF.utils.dom`
-  (cached element refs). Never re-query `document.getElementById` for
-  something already in `dom.*` — but many one-off controls (sliders,
-  toggles, selects) are queried live by id and are NOT cached; see §4.
-- **Cross-module calls**: reference other modules as `SF.moduleName.fn()`
-  inside function bodies, never destructured at the top of the file (avoids
-  load-order issues — see §2 for the real dependency order).
-- **Script load order** (`index.html`, must stay in this order):
+- **Module System**: Classic `<script>` tags, NOT ES modules. Every module is an IIFE attaching its public interface to `window.SF.<moduleName>`. Do not introduce ES `import`/`export` syntax, which breaks opening `index.html` via `file://` protocols.
+- **Shared State**: `SF.utils.state` (mutable state object) and `SF.utils.dom` (cached core DOM references).
+- **Cross-Module Invocations**: Reference other modules via `SF.<moduleName>.<method>()` at runtime inside function bodies.
+- **Script Load Order** (`index.html`, strictly preserved):
   `utils → storage → sync → parser → scroll → tools → zoom → search → ui → main`
-- Full narrative docs already exist in `docs/` — this file is the fast
-  lookup table version of the same information.
+- **Zero Build Step**: Pure vanilla JavaScript (ES2022+), CSS custom properties, HTML5, and IndexedDB v8.
 
 ---
 
-## 1. Folder tree
+## 1. Folder & Module Structure
 
 ```
 studyflow/
-├── index.html              All DOM structure. No inline logic except id/class wiring.
-├── README.md
+├── index.html              Single-page application layout & modal overlays
+├── README.md               Main project overview, manual, and architectural guide
+├── manifest.webmanifest    PWA manifest configuration
+├── sw.js                   Service Worker offline shell & dynamic cache
 ├── css/
-│   ├── themes.css           :root design tokens + 7x [data-theme="..."] blocks
-│   └── styles.css           Everything else: layout, components, animations
+│   ├── themes.css          Design tokens + 11x [data-theme="..."] color palettes
+│   └── styles.css          Layouts, animations, components, print worksheets
 ├── js/
-│   ├── utils.js              [no deps]        SF.utils  — dom cache, state, showToast, updateTime
-│   ├── storage.js            [utils]          SF.storage — IndexedDB + localStorage (pure data layer)
-│   ├── sync.js                [utils, storage] SF.sync    — File System Access API (PC folder sync)
-│   ├── parser.js              [utils, storage] SF.parser  — text → HTML (headings/questions/markdown/LaTeX/highlights)
-│   ├── scroll.js               [utils, →tools] SF.scroll  — auto-scroll/teleprompter engine
-│   ├── tools.js                 [utils, storage, →ui, →scroll] SF.tools — appearance/tools tab + settings persistence
-│   ├── zoom.js                   [utils, →tools] SF.zoom  — Ctrl+MouseWheel font zoom
-│   ├── search.js                  [none]        SF.search — EMPTY placeholder, no feature yet
-│   ├── ui.js                       [utils, storage, →sync, →parser, →scroll] SF.ui — screens/library/editor/reader/highlights/shortcuts
-│   └── main.js                      [everything] entry point — DOMContentLoaded → boot sequence
-├── docs/                    Narrative documentation (architecture, migration history, bug list)
-└── assets/{icons,images,fonts}/   Empty, reserved
+│   ├── utils.js            [no deps]         SF.utils   — dom cache, state, showToast, updateTime
+│   ├── storage.js          [utils]           SF.storage — IndexedDB v8, settings, branding, demo data
+│   ├── sync.js             [utils, storage]  SF.sync    — Chromium File System Access API sync
+│   ├── parser.js           [utils, storage]  SF.parser  — Markdown, LaTeX/KaTeX, custom tags, heuristics
+│   ├── scroll.js           [utils, →tools]   SF.scroll  — Teleprompter auto-scroll engine & UI
+│   ├── tools.js            [utils, storage]  SF.tools   — Appearance, themes, typography & preferences
+│   ├── zoom.js             [utils, →tools]   SF.zoom    — Ctrl+Wheel font zoom scaling
+│   ├── search.js           [none]            SF.search  — In-memory tokenized search & snippet highlighter
+│   ├── ui.js               [all modules]     SF.ui      — Screens, whiteboard, export/import, modals
+│   └── main.js             [all modules]     Bootloader — DOMContentLoaded & app initialization
+├── docs/                   Technical guides, architecture, portfolio, changelog
+└── assets/
+    ├── icons/              SVG application icons (studyflow-icon.svg)
+    ├── images/             Media assets directory
+    └── fonts/              Typography assets directory
 ```
-`→module` = calls into that module lazily at runtime only (not a load-order dependency).
 
 ---
 
-## 2. "I want to change X" → go here
+## 2. "I want to change X" → File Dispatch Map
 
-| You want to... | Edit this file | Function/selector |
+| You want to... | Edit this file | Primary functions / selectors |
 |---|---|---|
-| Change a color, spacing, font, border-radius, shadow | `css/styles.css` | search the class name shown in browser devtools |
-| Add/change a theme, or tweak theme colors | `css/themes.css` | `[data-theme="name"]` block |
-| Add a new page/screen | `index.html` (`.screen` div) + `js/ui.js` | `switchScreen()`, `dom.screens` in `utils.js` |
-| Change library grid / file & folder cards | `js/ui.js` | `loadLibrary()`, `renderItem()` |
-| Change breadcrumb behavior | `js/ui.js` | `updateBreadcrumb()` |
-| Change how documents are saved/loaded to IndexedDB | `js/storage.js` | `putDocument`, `getDocumentById`, `getItemsByParent` |
-| Change auto-save interval/logic | `js/main.js` | `setInterval(...)` near bottom of `initApp()` |
-| Change "Sync PC Folder" behavior | `js/sync.js` | `connectFileSystem`, `syncFromPC`, `syncToPC` |
-| Change heading/question auto-detection rules | `js/parser.js` | `parseContent()` — regex logic |
-| Change Markdown emphasis (`**bold**`, `*italic*`) | `js/parser.js` | `parseContent()`, near the end (`html.replace(/\*\*\*/...)`) |
-| Change LaTeX rendering / delimiters | `js/parser.js` | `renderLaTeX()` |
-| Change auto-scroll speed math/physics | `js/scroll.js` | `startScroll()` loop function |
-| Change scroll speed slider range/behavior | `index.html` (`#scroll-speed` input) + `js/scroll.js` | `initScrollEvents()` |
-| Add/change a keyboard shortcut | `js/ui.js` | `initUIEvents()` → `window.onkeydown` block |
-| Change Ctrl+Wheel zoom behavior | `js/zoom.js` | `initZoomEvents()` |
-| Change highlight/"Quotes" capture or rendering | `js/ui.js` | `showSelectionMenu`, `renderHighlights`, `window.jumpToHighlight`, `window.deleteHighlight` |
-| Change how highlights are stored | `js/storage.js` | `getHighlights`, `setHighlights` |
-| Add/change an appearance control (new slider/toggle in toolbar) | `index.html` (add control) + `js/tools.js` | `initToolsEvents()`, `saveGlobalSettings()`, `loadGlobalSettings()` |
-| Change what gets persisted across sessions/reloads | `js/storage.js` | `saveSessionState`, `loadSessionState`, `getGlobalSettings`, `setGlobalSettings` |
-| Change Focus Mode behavior | `js/ui.js` + `css/styles.css` | `toggle-focus-btn` handler in `initUIEvents()`; `.focus-mode` CSS rules |
-| Change background image upload feature | `js/ui.js` | `handleBgUpload`, `applyBackground` |
-| Change outline tab generation | `js/ui.js` | `generateOutline()` |
-| Change toast notification style/timing | `js/utils.js` + `css/styles.css` | `showToast()`; `.toast` CSS rule |
-| Implement full-text search (currently placeholder) | `js/search.js` | build out `SF.search = {...}`, wire a call site in `ui.js`/`index.html` |
-| Add a new module entirely | new `js/yourfile.js` + `index.html` `<script>` tag | add script tag BEFORE `main.js`, follow the IIFE + `SF.yourModule = {...}` pattern |
+| Adjust color tokens, spacing, animations | `css/styles.css` | Inspect class selector in devtools |
+| Add, edit, or adjust one of the 11 themes | `css/themes.css` | `[data-theme="<name>"]` rule blocks |
+| Add or modify a top-level application screen | `index.html` + `js/ui.js` | `.screen` markup, `switchScreen()` in `ui.js` |
+| Change library cards, filters, or sorting | `js/ui.js` | `loadLibrary()`, `renderItem()`, filter handlers |
+| Modify IndexedDB schema or document CRUD | `js/storage.js` | `openDatabase()`, `putDocument()`, `getItemsByParent()` |
+| Adjust PC Folder Linking / File Sync | `js/sync.js` | `pickAndConnect()`, `syncFromPC()`, `syncToPC()` |
+| Update text-to-HTML parser / auto-detection | `js/parser.js` | `parseContent()`, `classifyLine()`, heuristics |
+| Tweak LaTeX formulas or math rendering | `js/parser.js` | `renderLaTeX()`, LaTeX delimiter extractors |
+| Change auto-scroll physics or UI controls | `js/scroll.js` | `startScroll()`, `loop()`, `updatePlayButtonUI()` |
+| Add or adjust appearance toolbar sliders/toggles | `js/tools.js` + `index.html` | `initToolsEvents()`, `saveGlobalSettings()`, `loadGlobalSettings()` |
+| Modify client-side search engine | `js/search.js` | `buildIndex()`, `query()`, `generateSnippet()` |
+| Adjust interactive whiteboard features | `js/ui.js` + `css/styles.css` | `initWhiteboard()`, canvas event handlers |
+| Modify export engines (PDF, Worksheet, HTML) | `js/ui.js` | `exportStandaloneHtml()`, `exportWorksheet()`, `exportPresentation()` |
+| Adjust file imports (PDF, DOCX, Markdown, Text) | `js/ui.js` | `handleMultiFileImport()`, `extractTextFromDocx()`, `extractTextFromPdf()` |
+| Update teacher branding profile settings | `js/storage.js` + `js/ui.js` | `getBrandingProfile()`, `setBrandingProfile()`, `renderReaderBranding()` |
 
 ---
 
-## 3. Shared state reference (`SF.utils.state`)
+## 3. Shared State Reference (`SF.utils.state`)
 
-| Field | Type | Owned/mutated by |
+| Field | Type | Description |
 |---|---|---|
-| `db` | IDBDatabase | `main.js` sets once; read everywhere |
-| `currentFolderId` | `'root'` \| number | `ui.js` (library navigation) |
-| `folderPath` | Array<{id,name}> | `ui.js` (breadcrumb trail) |
-| `currentDocId` | number \| null | `ui.js` (open document) |
-| `isScrolling` | boolean | `scroll.js` |
-| `scrollSpeed` | number 1–100 | `scroll.js`, `tools.js`, `ui.js` (keyboard ↑/↓) |
-| `animationFrameId` | number | `scroll.js` internal |
-| `isFocusMode` | boolean | `ui.js` |
-| `mouseTimeout` | — | **unused** (dead field, preserved from original) |
-| `selectionMenu` | HTMLElement \| null | `ui.js` highlight popup |
-| `highlights` | — | **unused** (dead field, preserved from original) |
-| `preciseScrollPos` | number | `scroll.js` internal |
-| `directoryHandle` | FileSystemDirectoryHandle \| null | `sync.js` |
-
-## 3b. Cached DOM refs (`SF.utils.dom`)
-
-`screens{library,editor,reading}`, `libraryList`, `breadcrumbContainer`,
-`backBtn`, `homeBtn`, `homeBgUpload`, `textInput`, `docTitleInput`,
-`readerContent`, `scrollContainer`, `outlineList`, `highlightsListEl`,
-`toast`, `root` (`<html>`), `body`.
-
-Everything else (sliders, selects, toggles, tab buttons, per-screen action
-buttons) is queried live via `document.getElementById('...')` inside the
-function that needs it — not cached. Full id list in §4.
+| `db` | `IDBDatabase` | Active IndexedDB instance (`StudyFlowDB` v8) |
+| `currentFolderId` | `'root'` \| `number` | Active parent folder ID in library view |
+| `folderPath` | `Array<{id, name}>` | Hierarchical navigation breadcrumb stack |
+| `currentDocId` | `number` \| `null` | Active open document ID |
+| `navStack` | `Array<string>` | Screen history stack for navigation back button |
+| `isScrolling` | `boolean` | Teleprompter active state |
+| `scrollSpeed` | `number` (1–100) | Current auto-scroll speed |
+| `animationFrameId`| `number` \| `null` | Active `requestAnimationFrame` handle |
+| `isFocusMode` | `boolean` | Minimal distraction-free reader mode |
+| `selectionMenu` | `HTMLElement` \| `null` | Active text selection popup toolbar |
+| `preciseScrollPos`| `number` | Floating-point scroll displacement |
+| `directoryHandle` | `FileSystemDirectoryHandle` \| `null` | Linked local PC folder handle |
+| `whiteboardData` | `string` \| `null` | Serialized canvas drawing data |
 
 ---
 
-## 4. All DOM ids (for cross-checking HTML ↔ JS ↔ CSS)
+## 4. Key DOM Elements
 
-**Referenced by JS** (must exist in `index.html` or the feature silently breaks):
-`auto-heading-toggle`, `auto-question-toggle`, `back-to-library`, `bg-blur`,
-`blur-val`, `connect-fs-btn`, `current-time`, `doc-title`,
-`download-doc-btn`, `editor-screen`, `exit-btn`, `font-family`,
-`font-size`, `font-size-val`, `heading-color-picker`, `highlights-list`,
-`home-bg-upload`, `lib-back-btn`, `lib-home-btn`, `library-breadcrumb`,
-`library-list`, `new-doc-btn`, `new-folder-btn`, `outline-list`,
-`para-color-picker`, `print-btn`, `reader-content`,
-`reader-scroll-container`, `reading-ruler`, `reading-screen`,
-`ruler-toggle`, `save-doc-btn`, `scroll-play-btn`, `scroll-speed`,
-`setup-screen`, `speed-val`, `start-reading-btn`, `text-input`,
-`text-width`, `theme-select`, `toast`, `toggle-focus-btn`, `width-val`.
-(`dynamic-bg-style` is created at runtime by `applyBackground()` — not in HTML by default, that's expected.)
-
-**In HTML but NOT wired to any JS** (exist, do nothing — see §6):
-`brightness`, `file-input`, `fullscreen-btn`, `line-height`,
-`line-height-val`, `para-space`, `para-space-val`, `reading-time`,
-`save-bookmark-btn`, `word-count`.
-→ `brightness`, `line-height`, `para-space` ARE wired, just via the generic
-`syncS()` loop in `tools.js`, not a literal id string match — false
-negative in a naive grep, they work fine.
-→ `fullscreen-btn`, `save-bookmark-btn`, `reading-time`, `word-count` are
-genuinely inert (see §6).
-
-**Tab panes** (`tab-appearance`, `tab-outline`, `tab-highlights`,
-`tab-tools`) are targeted via template string in `initUIEvents()`
-(`` `tab-${btn.dataset.tab}` ``), not literal ids — another grep false
-negative, also fine.
+- **Screens**: `#setup-screen` (Library), `#editor-screen` (Editor), `#reading-screen` (Reader)
+- **Library Toolbar**: `#library-search`, `#new-doc-btn`, `#new-folder-btn`, `#import-multi-file-btn`, `#home-tools-btn`, `.lib-tab-btn`
+- **Editor Controls**: `#doc-title`, `#doc-class`, `#doc-subject`, `#doc-chapter`, `#doc-topic`, `#text-input`, `#save-doc-btn`, `#start-reading-btn`
+- **Reader Controls**: `#read-back-editor-btn`, `#classroom-mode-btn`, `#export-suite-btn`, `#whiteboard-toggle-btn`, `#scroll-play-btn`, `#scroll-speed`
+- **Appearance & Tools**: `#theme-select`, `#text-width`, `#brightness`, `#bg-blur`, `#font-size`, `#line-height`, `#para-space`, `#font-family`
+- **Whiteboard**: `#whiteboard-panel`, `#whiteboard-canvas`, `#whiteboard-color`, `#whiteboard-size`, `#whiteboard-eraser-btn`, `#whiteboard-clear-btn`
 
 ---
 
-## 5. CSS variables (set in `themes.css`, some overridden live by JS)
+## 5. CSS Custom Properties
 
-Defined in `:root` / `[data-theme]`: `--transition-speed`, `--border-radius`,
-`--toolbar-width`, `--text-width`, `--font-size`, `--line-height`,
-`--para-space`, `--text-align`, `--bg-blur`, `--heading-color`,
-`--para-color`, `--bg-color`, `--text-color`, `--accent-color`,
-`--glass-bg`, `--glass-border`, `--input-bg`.
-
-Set only via JS at runtime (not in any CSS file — normal, by design):
-`--brightness` (tools.js `syncS`), `--font-family` (tools.js).
-
----
-
-## 6. Known dead code / inert UI (do not "fix" without being asked — see `docs/BUG_REPORT.md`)
-
-- `#fullscreen-btn` click does nothing (only the `F` key works).
-- `#save-bookmark-btn` click does nothing.
-- Clicking "💾 Save" never shows the "Document Saved" toast (event object
-  passed as the `silent` arg makes it always truthy). Auto-save correctly
-  stays silent.
-- `#word-count`, `#reading-time` — stats shown in the toolbar are never
-  populated by any function (dead display fields).
-- `state.mouseTimeout`, `state.highlights` — unused fields.
-- "New Folder" logic is duplicated (toolbar button + library card each run
-  their own copy) rather than sharing one function.
-
----
-
-## 7. How to brief an AI for a specific change (template)
-
-```
-I'm editing StudyFlow Reader. Reference doc: [paste this file].
-Change requested: <describe the change>
-Expected file(s) to touch, per the reference: <name them from §2>
-Constraint: keep everything else byte-identical; don't touch other modules
-unless the change genuinely requires it.
-```
+- **Theme Palettes** (`css/themes.css`): `--bg-color`, `--text-color`, `--text-muted`, `--accent-color`, `--accent-hover`, `--glass-bg`, `--glass-border`, `--input-bg`, `--card-bg`, `--card-border`, `--heading-color`, `--question-color`, `--para-color`, `--badge-bg`, `--badge-text`.
+- **Reader Customization Tokens** (`css/styles.css` / dynamic JS): `--text-width`, `--font-size`, `--line-height`, `--para-space`, `--bg-blur`, `--brightness`, `--font-family`.

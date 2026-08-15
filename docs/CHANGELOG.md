@@ -1,30 +1,36 @@
-# Changelog
+# Changelog — StudyFlow Reader
 
-## [Unreleased] — Modular architecture migration
+All notable changes to the StudyFlow Reader project are documented in this file.
 
-### Changed
-- Restructured the project from a flat `index.html` / `app.js` /
-  `styles.css` layout into `css/`, `js/`, `docs/`, and `assets/` folders
-  per the target architecture.
-- Split `app.js` (~570 lines, single closure) into 10 single-responsibility
-  files under `js/`: `main`, `storage`, `sync`, `ui`, `parser`, `scroll`,
-  `zoom`, `search`, `tools`, `utils`.
-- Split `styles.css` into `css/styles.css` (layout/components) and
-  `css/themes.css` (design tokens + theme variants).
-- Updated `index.html`'s `<link>`/`<script>` references to the new paths.
-- Added this `docs/` folder (new — did not exist previously).
+---
 
-### Not changed
-- No feature was added, removed, redesigned, or optimized.
-- No HTML element, id, or class was renamed.
-- No CSS rule was altered.
-- No algorithm (parsing, auto-scroll physics, highlight matching) was
-  rewritten — only relocated.
-- All pre-existing quirks documented in `BUG_REPORT.md` were left intact.
+## [3.0.0] — 2026-08-15 — Production Release (Teacher Studio)
 
 ### Added
-- `docs/*.md` documentation set.
-- `js/search.js` — empty placeholder module (no corresponding feature
-  existed pre-migration; confirmed with project owner to keep as an empty
-  file for future use).
-- `assets/{icons,images,fonts}/` — empty folders reserved for future assets.
+- **Educational Taxonomy System**: Multi-level categorization by Class/Grade, Subject, Chapter, and Topic in both Editor and Library views.
+- **Client-Side Full-Text Search (`search.js`)**: In-memory tokenized search engine with weighted relevance ranking and contextual match snippet generation.
+- **Teacher & Institution Branding Profile**: Customizable teacher name, institution logo, academic year, and banner across reading and printed worksheets.
+- **Live Classroom Whiteboard**: Interactive drawing canvas with customizable pen colors, brush sizing, eraser, and persistence.
+- **Multi-Format Export Suite**:
+  - Standalone single-file HTML export with embedded KaTeX styling.
+  - Printable student worksheets and PDF notes via optimized `@media print`.
+  - Full JSON library backup and restoration.
+- **Universal Multi-File Import**: Client-side document extraction supporting `.txt`, `.md`, `.docx` (Mammoth.js), and `.pdf` (PDF.js).
+- **Proximity-Based Image Positioning**: Drag-and-drop repositioning between paragraphs, clipboard paste (`Ctrl+V`), and 7 geometric shape masks.
+- **11 Curated Visual Themes**: Added AMOLED, OLED, Minimal White, Glassmorphism, Warm Paper, Night Blue, Forest Green, Sepia, Dracula, Nord Arctic, and Cyberpunk.
+- **Offline PWA Support**: Service Worker (`sw.js`) and Web App Manifest (`manifest.webmanifest`).
+
+### Fixed & Optimized
+- **PC Folder Sync Compatibility**: Implemented a 3-tier progressive fallback for `showDirectoryPicker` to ensure compatibility across Chrome, Edge, and Brave privacy shields.
+- **Teleprompter Controls**: Preserved SVG Play/Pause icon structure during state toggles.
+- **Brightness & Settings Persistence**: Fully serialized and restored `--brightness` across sessions.
+- **Parser Performance**: Hoisted highlight extraction outside line-mapping loop and eliminated duplicate DOM IDs.
+- **Accessibility & Mobile Scaling**: Removed viewport zoom lock (`maximum-scale=1.0`) and added ARIA labels across form controls and sliders.
+
+---
+
+## [2.0.0] — Modular Architecture Migration
+
+### Changed
+- Restructured monolithic `app.js` and `styles.css` into modular single-responsibility files under `js/`, `css/`, `docs/`, and `assets/`.
+- Introduced shared `window.SF` namespace with non-module IIFE architecture for zero-build local execution.
